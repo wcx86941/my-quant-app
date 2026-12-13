@@ -11,12 +11,13 @@ st.set_page_config(page_title="量化复盘工作台", layout="wide")
 
 is_dark = st.sidebar.toggle("🌙 切换为暗黑模式", value=False)
 
-# 个人真实买卖点输入（支持 3 项或 4 项）
+# 个人真实买卖点输入（默认为空，不填假数据）
 st.sidebar.markdown("### 🎯 我的真实实战记录")
 st.sidebar.markdown("<span style='font-size:12px; color:gray;'>格式：日期,买/卖,价格,手数(可选)。<br>如：2024-02-05,买,218.50,2</span>", unsafe_allow_html=True)
 my_trades_input = st.sidebar.text_area(
     "输入你的真实买卖点",
-    value="2024-02-05,买,218.50\n2024-03-15,卖,245.00",
+    value="", 
+    placeholder="请在左侧输入你的真实买卖记录...",
     height=150
 )
 
@@ -33,6 +34,12 @@ base_css = """
     .v-trade-card { display: flex; justify-content: space-between; align-items: center; padding: 10px; border-radius: 6px; margin-bottom: 8px; }
     .v-trade-b { color: #f85149; font-weight: bold; width: 60px; }
     .v-trade-s { color: #3fb950; font-weight: bold; width: 60px; }
+    
+    /* 汇总卡片专用样式 */
+    .summary-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+    .summary-item { background-color: #0d1117; padding: 8px; border-radius: 6px; border: 1px solid #30363d; text-align: center; }
+    .summary-label { font-size: 12px; color: #8b949e; }
+    .summary-value { font-size: 15px; font-weight: bold; margin-top: 4px; }
 """
 
 if is_dark:
@@ -49,6 +56,7 @@ if is_dark:
         .v-trade-card { background-color: #0d1117; }
         .text-main { color: white; }
         .text-sub { color: #8b949e; }
+        .summary-item { background-color: #0d1117; border: 1px solid #30363d; }
     """
     plotly_template = "plotly_dark"
 else:
@@ -65,6 +73,7 @@ else:
         .v-trade-card { background-color: #ffffff; border: 1px solid #d0d7de; }
         .text-main { color: #24292f; }
         .text-sub { color: #57606a; }
+        .summary-item { background-color: #ffffff; border: 1px solid #d0d7de; }
     """
     plotly_template = "plotly_white"
 
@@ -123,16 +132,6 @@ with st.form("backtest_form"):
         take_profit = e2.number_input("固定止盈比例 (%)", value=15.0, step=1.0, disabled=(tp_mode!="固定比例止盈"))
         
         hold_days = e3.number_input("最长持有天数", value=10, step=1)
-
-        st.markdown("""
-        <div style='background-color: rgba(88, 166, 255, 0.1); padding: 10px; border-radius: 6px; font-size: 13px; color: #8b949e; margin-top: 10px;'>
-        <b>💡 出场机制实战指南：</b><br>
-        • <b>固定止损</b>：数值越小越能控制大亏，但极易被洗盘扫损；数值越大能扛震荡，但单笔回撤变大。<br>
-        • <b>移动止损</b>：只要股价创新高，止损线跟着上移。一旦回撤5%立刻清仓，防止利润变亏损。<br>
-        • <b>固定止盈</b>：到了目标价立刻卖，胜率极高，但大牛市容易“卖飞”。<br>
-        • <b>移动止盈</b>：不设固定目标，从最高点回落3%才卖。专吃大波段，利润最肥，但偶尔回吐。
-        </div>
-        """, unsafe_allow_html=True)
 
     submitted = st.form_submit_button("🔄 应用参数并重新推演", type="primary")
 
@@ -269,7 +268,16 @@ if st.session_state['backtest_data'] is not None:
     if 'is_fullscreen' not in st.session_state:
         st.session_state['is_fullscreen'] = False
 
-    # 解析用户真实输入 (支持手数)
+    # --- 数据处理：解析系统交易并计算金额 ---
+    sys_amounts = []
+    for tr in trade_records:
+        buy_cost = tr['buy_price'] * trade_lots * 100 * (1 + buy_fee)
+        sell_revenue = tr['sell_price'] * trade_lots * 100 * (1 - sell_fee)
+        tr['profit_amt'] = sell_revenue - buy_cost
+        tr['hold_days'] = (tr['sell_date'] - tr['buy_date']).days
+        sys_amounts.append(tr['profit_amt'])
+
+    # --- 数据处理：解析用户真实输入并计算金额 ---
     my_real_trades = []
     current_buy = None
     if my_trades_input:
@@ -281,27 +289,27 @@ if st.session_state['backtest_data'] is not None:
                     d = pd.to_datetime(parts[0].strip()).strftime('%Y-%m-%d')
                     typ = parts[1].strip()
                     p = float(parts[2].strip())
-                    lots = int(parts[3].strip()) if len(parts) >= 4 else 1  # 默认1手
+                    lots = int(parts[3].strip()) if len(parts) >= 4 else 1 
                     
                     if typ in ['买', 'B', 'b']:
                         current_buy = {'date': d, 'price': p, 'lots': lots}
                     elif typ in ['卖', 'S', 's']:
                         if current_buy:
-                            # 按买入时的股数计算，这里按买入时的 lots 计算
                             buy_cost = current_buy['price'] * current_buy['lots'] * 100 * (1 + buy_fee)
                             sell_revenue = p * current_buy['lots'] * 100 * (1 - sell_fee)
                             profit_amt = sell_revenue - buy_cost
                             pct = (sell_revenue - buy_cost) / buy_cost * 100
+                            h_days = (pd.to_datetime(d) - pd.to_datetime(current_buy['date'])).days
                             
                             my_real_trades.append({
                                 'buy_date': current_buy['date'], 'buy_price': current_buy['price'], 'lots': current_buy['lots'],
-                                'sell_date': d, 'sell_price': p, 'pct': pct, 'profit_amt': profit_amt
+                                'sell_date': d, 'sell_price': p, 'pct': pct, 'profit_amt': profit_amt, 'hold_days': h_days
                             })
                             current_buy = None
                         else:
                             my_real_trades.append({
                                 'buy_date': '--', 'buy_price': 0, 'lots': lots,
-                                'sell_date': d, 'sell_price': p, 'pct': 0, 'profit_amt': 0
+                                'sell_date': d, 'sell_price': p, 'pct': 0, 'profit_amt': 0, 'hold_days': 0
                             })
                 except: pass
 
@@ -312,6 +320,7 @@ if st.session_state['backtest_data'] is not None:
         col_left, col_right = st.columns([1, 1.5])
         
         with col_left:
+            # 1. 当前阶段
             st.markdown(f"""
             <div class='v-card v-card-blue'>
                 <div style='display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;'>
@@ -321,13 +330,10 @@ if st.session_state['backtest_data'] is not None:
                 <div class='text-sub' style='font-size:14px; line-height:1.5;'>
                     股票代码: {code_input} ({freq_label}) | 最新收盘: <span style='color:{color_code}; font-weight:bold;'>{current_close:.2f}</span>
                 </div>
-                <div class='v-strategy'>
-                    <div class='v-strategy-title'>💡 系统应对策略</div>
-                    <div class='v-strategy-text'>持股待涨。若未上车，可于尾盘 14:50 确认不破均线后逢低吸纳。</div>
-                </div>
             </div>
             """, unsafe_allow_html=True)
 
+            # 2. 胜率支撑
             st.markdown(f"""
             <div class='v-card'>
                 <div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>历史阶段胜率支撑 <span style='font-size:12px; color:#8b949e; float:right;'>默认参数</span></div>
@@ -349,41 +355,65 @@ if st.session_state['backtest_data'] is not None:
             </div>
             """, unsafe_allow_html=True)
 
-            # 🌟 标签页切换复盘
+            # 3. 标签页切换复盘
             tab1, tab2 = st.tabs(["🤖 系统历史信号复盘", "👤 我的真实实战记录"])
             
+            # ================= 系统复盘 Tab =================
             with tab1:
                 if trade_records:
                     for tr in trade_records[-5:][::-1]: 
-                        pct = tr['pct']
-                        color = "#f85149" if pct > 0 else "#3fb950"
-                        
-                        # 计算系统金额（扣除手续费）
-                        buy_cost = tr['buy_price'] * trade_lots * 100 * (1 + buy_fee)
-                        sell_revenue = tr['sell_price'] * trade_lots * 100 * (1 - sell_fee)
-                        profit_amt = sell_revenue - buy_cost
-                        
+                        color = "#f85149" if tr['pct'] > 0 else "#3fb950"
                         st.markdown(f"""
                         <div class='v-trade-card'>
                             <div class='v-trade-b'>B (买)</div>
                             <div class='text-main' style='font-size:12px;'>均价 {tr['buy_price']:.2f} | {trade_lots}手</div>
-                            <div class='text-sub' style='font-size:12px;'>尾盘确认：{tr['buy_date'].strftime('%Y-%m-%d')}</div>
+                            <div class='text-sub' style='font-size:12px;'>日期：{tr['buy_date'].strftime('%Y-%m-%d')}</div>
                         </div>
                         <div class='v-trade-card' style='margin-top:-4px;'>
                             <div class='v-trade-s'>S (卖)</div>
                             <div class='text-main' style='font-size:12px;'>均价 {tr['sell_price']:.2f}</div>
-                            <div style='color:{color}; font-size:12px;'>{tr['sell_date'].strftime('%Y-%m-%d')} ({pct:+.2f}%) | 金额:{profit_amt:+.2f}元</div>
+                            <div style='color:{color}; font-size:12px;'>{tr['sell_date'].strftime('%Y-%m-%d')} ({tr['pct']:+.2f}%) | 金额:{tr['profit_amt']:+.2f}元</div>
+                        </div>
+                        """, unsafe_allow_html=True)
+                    
+                    # 🌟 系统汇总看板
+                    if len(trade_records) > 0:
+                        total_win = sum(1 for p in sys_amounts if p > 0)
+                        total_loss = sum(1 for p in sys_amounts if p <= 0)
+                        sum_profit = sum(p for p in sys_amounts if p > 0)
+                        sum_loss = sum(p for p in sys_amounts if p <= 0)
+                        net_profit = sum_profit + sum_loss
+                        avg_profit = sum_profit / total_win if total_win > 0 else 0
+                        avg_loss = abs(sum_loss / total_loss) if total_loss > 0 else 0
+                        pnl_ratio = avg_profit / avg_loss if avg_loss > 0 else 0
+                        max_profit = max(sys_amounts) if sys_amounts else 0
+                        max_loss = min(sys_amounts) if sys_amounts else 0
+                        avg_hold = np.mean([tr['hold_days'] for tr in trade_records])
+
+                        st.markdown(f"""
+                        <div class='v-card' style='border-color: #a371f7;'>
+                            <div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>📊 系统历史汇总分析</div>
+                            <div class='summary-grid'>
+                                <div class='summary-item'><div class='summary-label'>总交易次数</div><div class='summary-value'>{len(trade_records)} 次</div></div>
+                                <div class='summary-item'><div class='summary-label'>总胜率</div><div class='summary-value' style='color:#f85149;'>{win_rate:.1f}%</div></div>
+                                <div class='summary-item'><div class='summary-label'>总盈利</div><div class='summary-value' style='color:#f85149;'>+{sum_profit:.2f}元</div></div>
+                                <div class='summary-item'><div class='summary-label'>总亏损</div><div class='summary-value' style='color:#3fb950;'>{sum_loss:.2f}元</div></div>
+                                <div class='summary-item'><div class='summary-label'>净盈亏</div><div class='summary-value' style='color:{"#f85149" if net_profit>0 else "#3fb950"};'>{net_profit:+.2f}元</div></div>
+                                <div class='summary-item'><div class='summary-label'>盈亏比</div><div class='summary-value'>{pnl_ratio:.2f}</div></div>
+                                <div class='summary-item'><div class='summary-label'>最大单笔盈利</div><div class='summary-value' style='color:#f85149;'>+{max_profit:.2f}元</div></div>
+                                <div class='summary-item'><div class='summary-label'>最大单笔亏损</div><div class='summary-value' style='color:#3fb950;'>{max_loss:.2f}元</div></div>
+                                <div class='summary-item'><div class='summary-label'>平均持仓</div><div class='summary-value'>{avg_hold:.1f} 天</div></div>
+                            </div>
                         </div>
                         """, unsafe_allow_html=True)
                 else:
                     st.info("所选参数下，系统未触发交易。")
                     
+            # ================= 真实复盘 Tab =================
             with tab2:
                 if my_real_trades:
                     for tr in my_real_trades[::-1]: 
-                        pct = tr['pct']
-                        color = "#f85149" if pct > 0 else "#3fb950"
-                        amt = tr['profit_amt']
+                        color = "#f85149" if tr['pct'] > 0 else "#3fb950"
                         st.markdown(f"""
                         <div class='v-trade-card'>
                             <div class='v-trade-b'>B (买)</div>
@@ -393,23 +423,56 @@ if st.session_state['backtest_data'] is not None:
                         <div class='v-trade-card' style='margin-top:-4px;'>
                             <div class='v-trade-s'>S (卖)</div>
                             <div class='text-main' style='font-size:12px;'>均价 {tr['sell_price']:.2f}</div>
-                            <div style='color:{color}; font-size:12px;'>{tr['sell_date']} ({pct:+.2f}%) | 金额:{amt:+.2f}元</div>
+                            <div style='color:{color}; font-size:12px;'>{tr['sell_date']} ({tr['pct']:+.2f}%) | 金额:{tr['profit_amt']:+.2f}元</div>
+                        </div>
+                        """, unsafe_allow_html=True)
+                    
+                    # 🌟 真实汇总看板
+                    my_amounts = [t['profit_amt'] for t in my_real_trades if t['buy_date'] != '--']
+                    if len(my_amounts) > 0:
+                        my_total = len(my_amounts)
+                        my_win = sum(1 for p in my_amounts if p > 0)
+                        my_loss = sum(1 for p in my_amounts if p <= 0)
+                        my_win_rate = my_win / my_total * 100
+                        my_sum_profit = sum(p for p in my_amounts if p > 0)
+                        my_sum_loss = sum(p for p in my_amounts if p <= 0)
+                        my_net = my_sum_profit + my_sum_loss
+                        my_avg_profit = my_sum_profit / my_win if my_win > 0 else 0
+                        my_avg_loss = abs(my_sum_loss / my_loss) if my_loss > 0 else 0
+                        my_pnl_ratio = my_avg_profit / my_avg_loss if my_avg_loss > 0 else 0
+                        my_max_profit = max(my_amounts)
+                        my_max_loss = min(my_amounts)
+                        my_avg_hold = np.mean([t['hold_days'] for t in my_real_trades if t['buy_date'] != '--'])
+
+                        st.markdown(f"""
+                        <div class='v-card' style='border-color: #58a6ff;'>
+                            <div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>👤 我的真实汇总分析</div>
+                            <div class='summary-grid'>
+                                <div class='summary-item'><div class='summary-label'>总交易次数</div><div class='summary-value'>{my_total} 次</div></div>
+                                <div class='summary-item'><div class='summary-label'>总胜率</div><div class='summary-value' style='color:#f85149;'>{my_win_rate:.1f}%</div></div>
+                                <div class='summary-item'><div class='summary-label'>总盈利</div><div class='summary-value' style='color:#f85149;'>+{my_sum_profit:.2f}元</div></div>
+                                <div class='summary-item'><div class='summary-label'>总亏损</div><div class='summary-value' style='color:#3fb950;'>{my_sum_loss:.2f}元</div></div>
+                                <div class='summary-item'><div class='summary-label'>净盈亏</div><div class='summary-value' style='color:{"#f85149" if my_net>0 else "#3fb950"};'>{my_net:+.2f}元</div></div>
+                                <div class='summary-item'><div class='summary-label'>盈亏比</div><div class='summary-value'>{my_pnl_ratio:.2f}</div></div>
+                                <div class='summary-item'><div class='summary-label'>最大单笔盈利</div><div class='summary-value' style='color:#f85149;'>+{my_max_profit:.2f}元</div></div>
+                                <div class='summary-item'><div class='summary-label'>最大单笔亏损</div><div class='summary-value' style='color:#3fb950;'>{my_max_loss:.2f}元</div></div>
+                                <div class='summary-item'><div class='summary-label'>平均持仓</div><div class='summary-value'>{my_avg_hold:.1f} 天</div></div>
+                            </div>
                         </div>
                         """, unsafe_allow_html=True)
                 else:
                     st.info("请在左侧边栏输入你的真实买卖记录。")
 
-            # 🌟 底部说明折叠面板
+            # 底部说明折叠面板
             with st.expander("📖 复盘数据计算说明"):
                 st.markdown(f"""
                 * **模拟买入手数**：当前设定为 **{trade_lots} 手**（1手=100股）。
                 * **费率扣除**：买入费率按 **{buy_fee*100:.3f}%** 扣除，卖出费率（含印花税）按 **{sell_fee*100:.3f}%** 扣除。
-                * **金额计算**：系统会根据你的买入价、卖出价、手数以及双边费率，自动算出**实际到手的盈亏金额**。
-                * **真实复盘输入**：你在左侧输入时，如果不写手数，系统默认按 1 手计算；如果在最后加个数字（如 `,5`），就按 5 手计算。
+                * **金额计算**：系统会根据买卖价、手数以及双边费率，自动算出**实际到手的盈亏金额**。
+                * **真实复盘输入**：左侧输入时，如果不写手数默认 1 手；如 `,5` 则按 5 手算。
                 """)
 
     with col_right:
-        # 全屏开关
         st.toggle("⛶ 开启 / 关闭 K线全屏展示", key="is_fullscreen")
         
         st.markdown("<div class='v-card'>", unsafe_allow_html=True)
@@ -444,7 +507,6 @@ if st.session_state['backtest_data'] is not None:
         fig.add_trace(go.Scatter(x=df.index, y=df['ma120'], line=dict(color='#7d8590', width=1.5), name='MA120'), row=1, col=1)
         fig.add_trace(go.Scatter(x=df.index, y=df['ma250'], line=dict(color='#e3b341', width=1.5), name='MA250'), row=1, col=1)
 
-        # 系统买卖点（三角）
         if trade_records:
             buy_dates = [tr['buy_date'] for tr in trade_records]
             buy_prices = [tr['buy_price'] * 0.97 for tr in trade_records] 
@@ -461,7 +523,6 @@ if st.session_state['backtest_data'] is not None:
                 text=[f"{tr['pct']:+.1f}%" for tr in trade_records], textposition='top center', textfont=dict(color='#3fb950', size=10),
                 name='系统卖点', showlegend=False), row=1, col=1)
 
-        # 真实买卖点（B/S文字 + 金额）
         my_buy_dates, my_buy_prices, my_buy_texts = [], [], []
         my_sell_dates, my_sell_prices, my_sell_texts = [], [], []
         
