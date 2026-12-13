@@ -9,10 +9,9 @@ from datetime import datetime
 # --- 页面基础设置 ---
 st.set_page_config(page_title="量化复盘工作台", layout="wide")
 
-# 日夜主题切换（放左侧边栏）
 is_dark = st.sidebar.toggle("🌙 切换为暗黑模式", value=False)
 
-# 个人真实买卖点输入（放左侧边栏）
+# 个人真实买卖点输入
 st.sidebar.markdown("### 🎯 我的真实实战记录")
 st.sidebar.markdown("<span style='font-size:12px; color:gray;'>格式：日期,类型(买/卖),价格。换行输入多条。</span>", unsafe_allow_html=True)
 my_trades_input = st.sidebar.text_area(
@@ -73,6 +72,10 @@ st.markdown(f"<style>{base_css}{theme_css}</style>", unsafe_allow_html=True)
 
 text_color = "white" if is_dark else "#24292f"
 st.markdown(f"<h2 style='color: {text_color}; margin-bottom: 20px;'>📊 量化复盘工作台</h2>", unsafe_allow_html=True)
+
+# ================= 核心改造：加入 Session State 记忆 =================
+if 'backtest_data' not in st.session_state:
+    st.session_state['backtest_data'] = None
 
 # --- 顶部查询与表单区 ---
 with st.form("backtest_form"):
@@ -170,8 +173,8 @@ if submitted:
         
     if df is None or len(df) < 100:
         st.error("数据拉取失败，或该周期历史数据不足。")
+        st.session_state['backtest_data'] = None
     else:
-        # 指标计算
         df['ma5'] = df['close'].rolling(5).mean()
         df['ma10'] = df['close'].rolling(10).mean()
         df['ma20'] = df['close'].rolling(20).mean()
@@ -251,205 +254,227 @@ if submitted:
         else:
             win_rate, avg_ret = 0, 0
 
-        # 🌟 图表区新增全屏开关（在主界面，不在侧边栏）
-        col_chk, _ = st.columns([1, 4])
-        with col_chk:
-            is_fullscreen = st.toggle("⛶ 开启K线全屏展示", value=False)
+        st.session_state['backtest_data'] = {
+            'df': df, 'trade_records': trade_records, 'win_rate': win_rate, 'avg_ret': avg_ret,
+            'phase': phase, 'tag_class': tag_class, 'color_code': color_code,
+            'current_close': current_close, 'code_input': code_input, 'freq_label': freq_label, 'freq_code': freq_code
+        }
 
-        # --- 页面布局（根据全屏开关动态调整） ---
-        if is_fullscreen:
-            col_right = st.container()
-        else:
-            col_left, col_right = st.columns([1, 1.5])
-            
-            with col_left:
-                st.markdown(f"""
-                <div class='v-card v-card-blue'>
-                    <div style='display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;'>
-                        <span style='font-weight:bold; color:{text_color};'>当前阶段判定</span>
-                        <span class='{tag_class}'>{phase}</span>
-                    </div>
-                    <div class='text-sub' style='font-size:14px; line-height:1.5;'>
-                        股票代码: {code_input} ({freq_label}) | 最新收盘: <span style='color:{color_code}; font-weight:bold;'>{current_close:.2f}</span>
-                    </div>
-                    <div class='v-strategy'>
-                        <div class='v-strategy-title'>💡 系统应对策略</div>
-                        <div class='v-strategy-text'>持股待涨。若未上车，可于尾盘 14:50 确认不破均线后逢低吸纳。</div>
-                    </div>
+# ================= 页面渲染 =================
+if st.session_state['backtest_data'] is not None:
+    data = st.session_state['backtest_data']
+    df = data['df']
+    trade_records = data['trade_records']
+    win_rate = data['win_rate']
+    avg_ret = data['avg_ret']
+    phase = data['phase']
+    tag_class = data['tag_class']
+    color_code = data['color_code']
+    current_close = data['current_close']
+    code_input = data['code_input']
+    freq_label = data['freq_label']
+    freq_code = data['freq_code']
+
+    # 使用 session_state 控制全屏状态
+    if 'is_fullscreen' not in st.session_state:
+        st.session_state['is_fullscreen'] = False
+
+    # 布局控制
+    if st.session_state['is_fullscreen']:
+        col_right = st.container()
+    else:
+        col_left, col_right = st.columns([1, 1.5])
+        
+        with col_left:
+            st.markdown(f"""
+            <div class='v-card v-card-blue'>
+                <div style='display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;'>
+                    <span style='font-weight:bold; color:{text_color};'>当前阶段判定</span>
+                    <span class='{tag_class}'>{phase}</span>
                 </div>
-                """, unsafe_allow_html=True)
-
-                st.markdown(f"""
-                <div class='v-card'>
-                    <div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>历史阶段胜率支撑 <span style='font-size:12px; color:#8b949e; float:right;'>默认参数</span></div>
-                    <div style='display:flex; font-size:12px;' class='v-table-header'>
-                        <div style='flex:2;'>阶段</div>
-                        <div style='flex:1; text-align:center;'>胜率</div>
-                        <div style='flex:1; text-align:right;'>平均收益</div>
-                    </div>
-                    <div style='display:flex; padding:10px 0; font-size:14px;' class='v-row-highlight'>
-                        <div style='flex:2;'>上升趋势 (当前)</div>
-                        <div style='flex:1; text-align:center;'>{win_rate:.1f}%</div>
-                        <div style='flex:1; text-align:right;'>+{avg_ret:.2f}%</div>
-                    </div>
-                    <div style='display:flex; padding:10px 0; font-size:14px;' class='v-row-normal'>
-                        <div style='flex:2;'>历史全部信号 ({len(trades)}次)</div>
-                        <div style='flex:1; text-align:center;'>{win_rate:.1f}%</div>
-                        <div style='flex:1; text-align:right;'>+{avg_ret:.2f}%</div>
-                    </div>
+                <div class='text-sub' style='font-size:14px; line-height:1.5;'>
+                    股票代码: {code_input} ({freq_label}) | 最新收盘: <span style='color:{color_code}; font-weight:bold;'>{current_close:.2f}</span>
                 </div>
-                """, unsafe_allow_html=True)
-
-                st.markdown("<div class='v-card'>", unsafe_allow_html=True)
-                st.markdown(f"<div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>我的历史实战复盘</div>", unsafe_allow_html=True)
-                if trade_records:
-                    for tr in trade_records[-5:][::-1]: 
-                        pct = tr['pct']
-                        color = "#f85149" if pct > 0 else "#3fb950"
-                        st.markdown(f"""
-                        <div class='v-trade-card'>
-                            <div class='v-trade-b'>B (买)</div>
-                            <div class='text-main' style='font-size:12px;'>均价 {tr['buy_price']:.2f}</div>
-                            <div class='text-sub' style='font-size:12px;'>尾盘确认：{tr['buy_date'].strftime('%Y-%m-%d')}</div>
-                        </div>
-                        <div class='v-trade-card' style='margin-top:-4px;'>
-                            <div class='v-trade-s'>S (卖)</div>
-                            <div class='text-main' style='font-size:12px;'>均价 {tr['sell_price']:.2f}</div>
-                            <div style='color:{color}; font-size:12px;'>{tr['sell_date'].strftime('%Y-%m-%d')} ({pct:+.2f}%)</div>
-                        </div>
-                        """, unsafe_allow_html=True)
-                else:
-                    st.info("所选参数下，历史未触发交易。")
-                st.markdown("</div>", unsafe_allow_html=True)
-
-        with col_right:
-            # 🌟 图表卡片区域
-            st.markdown("<div class='v-card'>", unsafe_allow_html=True)
-            
-            # 标题
-            st.markdown(f"<div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>{freq_label}展示 (前复权)</div>", unsafe_allow_html=True)
-            
-            # 🌟 符号说明：直接平铺在图表上方，一眼看清
-            st.markdown("""
-            <div style='background-color: rgba(88, 166, 255, 0.1); padding: 8px; border-radius: 6px; font-size: 13px; color: #8b949e; margin-bottom: 10px;'>
-                <b>💡 符号说明：</b> 
-                <span style='color:#f85149; font-weight:bold;'>红字 B</span> = 我的真实买入 | 
-                <span style='color:#3fb950; font-weight:bold;'>绿字 S</span> = 我的真实卖出 | 
-                <span style='color:#f85149;'>▲ 向上红三角</span> = 系统回测买点 | 
-                <span style='color:#3fb950;'>▼ 向下绿三角</span> = 系统回测卖点
+                <div class='v-strategy'>
+                    <div class='v-strategy-title'>💡 系统应对策略</div>
+                    <div class='v-strategy-text'>持股待涨。若未上车，可于尾盘 14:50 确认不破均线后逢低吸纳。</div>
+                </div>
             </div>
             """, unsafe_allow_html=True)
 
-            fig = make_subplots(rows=3, cols=1, shared_xaxes=True, 
-                                vertical_spacing=0.03, 
-                                row_heights=[0.6, 0.2, 0.2])
+            st.markdown(f"""
+            <div class='v-card'>
+                <div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>历史阶段胜率支撑 <span style='font-size:12px; color:#8b949e; float:right;'>默认参数</span></div>
+                <div style='display:flex; font-size:12px;' class='v-table-header'>
+                    <div style='flex:2;'>阶段</div>
+                    <div style='flex:1; text-align:center;'>胜率</div>
+                    <div style='flex:1; text-align:right;'>平均收益</div>
+                </div>
+                <div style='display:flex; padding:10px 0; font-size:14px;' class='v-row-highlight'>
+                    <div style='flex:2;'>上升趋势 (当前)</div>
+                    <div style='flex:1; text-align:center;'>{win_rate:.1f}%</div>
+                    <div style='flex:1; text-align:right;'>+{avg_ret:.2f}%</div>
+                </div>
+                <div style='display:flex; padding:10px 0; font-size:14px;' class='v-row-normal'>
+                    <div style='flex:2;'>历史全部信号 ({len(trade_records)}次)</div>
+                    <div style='flex:1; text-align:center;'>{win_rate:.1f}%</div>
+                    <div style='flex:1; text-align:right;'>+{avg_ret:.2f}%</div>
+                </div>
+            </div>
+            """, unsafe_allow_html=True)
 
-            fig.add_trace(go.Candlestick(
-                x=df.index, open=df['open'], high=df['high'], low=df['low'], close=df['close'], 
-                increasing_fillcolor='#f85149', increasing_line_color='#f85149', 
-                decreasing_fillcolor='#3fb950', decreasing_line_color='#3fb950', 
-                line=dict(width=1), name='K线'
-            ), row=1, col=1)
-            
-            fig.add_trace(go.Scatter(x=df.index, y=df['ma5'], line=dict(color='#a371f7', width=1.2), name='MA5'), row=1, col=1)
-            fig.add_trace(go.Scatter(x=df.index, y=df['ma10'], line=dict(color='#db61a2', width=1.2), name='MA10'), row=1, col=1)
-            fig.add_trace(go.Scatter(x=df.index, y=df['ma20'], line=dict(color='#d29922', width=1.2), name='MA20'), row=1, col=1)
-            fig.add_trace(go.Scatter(x=df.index, y=df[f'ma{ma_days}'], line=dict(color='#58a6ff', width=1.2), name=f'MA{ma_days}'), row=1, col=1)
-            fig.add_trace(go.Scatter(x=df.index, y=df['ma120'], line=dict(color='#7d8590', width=1.5), name='MA120'), row=1, col=1)
-            fig.add_trace(go.Scatter(x=df.index, y=df['ma250'], line=dict(color='#e3b341', width=1.5), name='MA250'), row=1, col=1)
-
+            st.markdown("<div class='v-card'>", unsafe_allow_html=True)
+            st.markdown(f"<div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>我的历史实战复盘</div>", unsafe_allow_html=True)
             if trade_records:
-                buy_dates = [tr['buy_date'] for tr in trade_records]
-                buy_prices = [tr['buy_price'] * 0.97 for tr in trade_records] 
-                sell_dates = [tr['sell_date'] for tr in trade_records]
-                sell_prices = [tr['sell_price'] * 1.03 for tr in trade_records]
-                
-                fig.add_trace(go.Scatter(x=buy_dates, y=buy_prices, mode='markers+text',
-                    marker=dict(symbol='triangle-up', size=10, color='#f85149', line=dict(width=1, color='white')),
-                    text=[f"{tr['buy_price']:.2f}" for tr in trade_records],
-                    textposition='bottom center', textfont=dict(color='#f85149', size=10),
-                    name='系统买点', showlegend=False), row=1, col=1)
-                
-                sell_texts = [f"{tr['sell_price']:.2f} ({tr['pct']:+.1f}%)" for tr in trade_records]
-                fig.add_trace(go.Scatter(x=sell_dates, y=sell_prices, mode='markers+text',
-                    marker=dict(symbol='triangle-down', size=10, color='#3fb950', line=dict(width=1, color='white')),
-                    text=sell_texts, textposition='top center', textfont=dict(color='#3fb950', size=10),
-                    name='系统卖点', showlegend=False), row=1, col=1)
-
-            my_buy_dates, my_buy_prices, my_buy_texts = [], [], []
-            my_sell_dates, my_sell_prices, my_sell_texts = [], [], []
-            current_buy_price = None
-            
-            if my_trades_input:
-                lines = my_trades_input.strip().split('\n')
-                for line in lines:
-                    parts = line.split(',')
-                    if len(parts) == 3:
-                        try:
-                            d = pd.to_datetime(parts[0].strip())
-                            typ = parts[1].strip()
-                            p = float(parts[2].strip())
-                            if typ in ['买', 'B', 'b']:
-                                current_buy_price = p
-                                my_buy_dates.append(d); my_buy_prices.append(p * 0.94) 
-                                my_buy_texts.append(f"B {p:.2f}")
-                            elif typ in ['卖', 'S', 's']:
-                                my_sell_dates.append(d); my_sell_prices.append(p * 1.06) 
-                                if current_buy_price:
-                                    pct = (p - current_buy_price) / current_buy_price * 100
-                                    my_sell_texts.append(f"S {p:.2f} ({pct:+.1f}%)")
-                                    current_buy_price = None 
-                                else:
-                                    my_sell_texts.append(f"S {p:.2f}")
-                        except: pass
-            
-            if my_buy_dates:
-                fig.add_trace(go.Scatter(x=my_buy_dates, y=my_buy_prices, mode='text', text=my_buy_texts,
-                    textfont=dict(color='#f85149', size=14, weight='bold'), name='我的买入', showlegend=False), row=1, col=1)
-            if my_sell_dates:
-                fig.add_trace(go.Scatter(x=my_sell_dates, y=my_sell_prices, mode='text', text=my_sell_texts,
-                    textfont=dict(color='#3fb950', size=14, weight='bold'), name='我的卖出', showlegend=False), row=1, col=1)
-
-            vol_colors = ['#f85149' if c >= o else '#3fb950' for c, o in zip(df['close'], df['open'])]
-            fig.add_trace(go.Bar(x=df.index, y=df['volume'], marker_color=vol_colors, name='成交量', showlegend=False), row=2, col=1)
-            fig.add_trace(go.Scatter(x=df.index, y=df['vol_ma20'], line=dict(color='#d29922', width=1), name='20日均量', showlegend=False), row=2, col=1)
-
-            macd_colors = ['#f85149' if v >= 0 else '#3fb950' for v in df['macd_hist']]
-            fig.add_trace(go.Bar(x=df.index, y=df['macd_hist'], marker_color=macd_colors, name='MACD', showlegend=False), row=3, col=1)
-            fig.add_trace(go.Scatter(x=df.index, y=df['dif'], line=dict(color='#d29922', width=1), name='DIF', showlegend=False), row=3, col=1)
-            fig.add_trace(go.Scatter(x=df.index, y=df['dea'], line=dict(color='#58a6ff', width=1), name='DEA', showlegend=False), row=3, col=1)
-
-            start_idx = max(0, len(df) - 120)
-            default_range = [df.index[start_idx], df.index[-1]]
-            
-            y_min = df['low'].min() * 0.85
-            y_max = df['high'].max() * 1.15
-
-            chart_height = 1200 if is_fullscreen else 800
-
-            fig.update_layout(
-                height=chart_height,
-                xaxis_rangeslider_visible=False, 
-                template=plotly_template,
-                margin=dict(l=10, r=10, t=10, b=10),
-                paper_bgcolor='rgba(0,0,0,0)', 
-                plot_bgcolor='rgba(0,0,0,0)',
-                dragmode='pan',
-                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
-            )
-            
-            fig.update_yaxes(range=[y_min, y_max], row=1, col=1)
-            fig.update_xaxes(
-                range=default_range, 
-                rangebreaks=[dict(bounds=["sat", "mon"])] if freq_code == "d" else [],
-                rangeslider_visible=False
-            )
-
-            st.plotly_chart(fig, use_container_width=True, config={
-                'displayModeBar': False,
-                'scrollZoom': True
-            })
+                for tr in trade_records[-5:][::-1]: 
+                    pct = tr['pct']
+                    color = "#f85149" if pct > 0 else "#3fb950"
+                    st.markdown(f"""
+                    <div class='v-trade-card'>
+                        <div class='v-trade-b'>B (买)</div>
+                        <div class='text-main' style='font-size:12px;'>均价 {tr['buy_price']:.2f}</div>
+                        <div class='text-sub' style='font-size:12px;'>尾盘确认：{tr['buy_date'].strftime('%Y-%m-%d')}</div>
+                    </div>
+                    <div class='v-trade-card' style='margin-top:-4px;'>
+                        <div class='v-trade-s'>S (卖)</div>
+                        <div class='text-main' style='font-size:12px;'>均价 {tr['sell_price']:.2f}</div>
+                        <div style='color:{color}; font-size:12px;'>{tr['sell_date'].strftime('%Y-%m-%d')} ({pct:+.2f}%)</div>
+                    </div>
+                    """, unsafe_allow_html=True)
+            else:
+                st.info("所选参数下，历史未触发交易。")
             st.markdown("</div>", unsafe_allow_html=True)
+
+    with col_right:
+        # 🌟 将全屏开关移到右侧标题上方
+        st.toggle("⛶ 开启 / 关闭 K线全屏展示", key="is_fullscreen")
+        
+        st.markdown("<div class='v-card'>", unsafe_allow_html=True)
+        
+        # 标题与图例说明合并区
+        st.markdown(f"<div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>{freq_label}展示 (前复权)</div>", unsafe_allow_html=True)
+        
+        # 符号说明：直接平铺在图表上方
+        st.markdown("""
+        <div style='background-color: rgba(88, 166, 255, 0.1); padding: 8px; border-radius: 6px; font-size: 13px; color: #8b949e; margin-bottom: 10px;'>
+            <b>💡 符号说明：</b> 
+            <span style='color:#f85149; font-weight:bold;'>红字 B</span> = 我的真实买入 | 
+            <span style='color:#3fb950; font-weight:bold;'>绿字 S</span> = 我的真实卖出 | 
+            <span style='color:#f85149;'>▲ 向上红三角</span> = 系统回测买点 | 
+            <span style='color:#3fb950;'>▼ 向下绿三角</span> = 系统回测卖点
+        </div>
+        """, unsafe_allow_html=True)
+
+        fig = make_subplots(rows=3, cols=1, shared_xaxes=True, 
+                            vertical_spacing=0.03, 
+                            row_heights=[0.6, 0.2, 0.2])
+
+        fig.add_trace(go.Candlestick(
+            x=df.index, open=df['open'], high=df['high'], low=df['low'], close=df['close'], 
+            increasing_fillcolor='#f85149', increasing_line_color='#f85149', 
+            decreasing_fillcolor='#3fb950', decreasing_line_color='#3fb950', 
+            line=dict(width=1), name='K线'
+        ), row=1, col=1)
+        
+        fig.add_trace(go.Scatter(x=df.index, y=df['ma5'], line=dict(color='#a371f7', width=1.2), name='MA5'), row=1, col=1)
+        fig.add_trace(go.Scatter(x=df.index, y=df['ma10'], line=dict(color='#db61a2', width=1.2), name='MA10'), row=1, col=1)
+        fig.add_trace(go.Scatter(x=df.index, y=df['ma20'], line=dict(color='#d29922', width=1.2), name='MA20'), row=1, col=1)
+        fig.add_trace(go.Scatter(x=df.index, y=df[f'ma{ma_days}'], line=dict(color='#58a6ff', width=1.2), name=f'MA{ma_days}'), row=1, col=1)
+        fig.add_trace(go.Scatter(x=df.index, y=df['ma120'], line=dict(color='#7d8590', width=1.5), name='MA120'), row=1, col=1)
+        fig.add_trace(go.Scatter(x=df.index, y=df['ma250'], line=dict(color='#e3b341', width=1.5), name='MA250'), row=1, col=1)
+
+        if trade_records:
+            buy_dates = [tr['buy_date'] for tr in trade_records]
+            buy_prices = [tr['buy_price'] * 0.97 for tr in trade_records] 
+            sell_dates = [tr['sell_date'] for tr in trade_records]
+            sell_prices = [tr['sell_price'] * 1.03 for tr in trade_records]
+            
+            fig.add_trace(go.Scatter(x=buy_dates, y=buy_prices, mode='markers+text',
+                marker=dict(symbol='triangle-up', size=10, color='#f85149', line=dict(width=1, color='white')),
+                text=[f"{tr['buy_price']:.2f}" for tr in trade_records],
+                textposition='bottom center', textfont=dict(color='#f85149', size=10),
+                name='系统买点', showlegend=False), row=1, col=1)
+            
+            sell_texts = [f"{tr['sell_price']:.2f} ({tr['pct']:+.1f}%)" for tr in trade_records]
+            fig.add_trace(go.Scatter(x=sell_dates, y=sell_prices, mode='markers+text',
+                marker=dict(symbol='triangle-down', size=10, color='#3fb950', line=dict(width=1, color='white')),
+                text=sell_texts, textposition='top center', textfont=dict(color='#3fb950', size=10),
+                name='系统卖点', showlegend=False), row=1, col=1)
+
+        my_buy_dates, my_buy_prices, my_buy_texts = [], [], []
+        my_sell_dates, my_sell_prices, my_sell_texts = [], [], []
+        current_buy_price = None
+        
+        if my_trades_input:
+            lines = my_trades_input.strip().split('\n')
+            for line in lines:
+                parts = line.split(',')
+                if len(parts) == 3:
+                    try:
+                        d = pd.to_datetime(parts[0].strip())
+                        typ = parts[1].strip()
+                        p = float(parts[2].strip())
+                        if typ in ['买', 'B', 'b']:
+                            current_buy_price = p
+                            my_buy_dates.append(d); my_buy_prices.append(p * 0.94) 
+                            my_buy_texts.append(f"B {p:.2f}")
+                        elif typ in ['卖', 'S', 's']:
+                            my_sell_dates.append(d); my_sell_prices.append(p * 1.06) 
+                            if current_buy_price:
+                                pct = (p - current_buy_price) / current_buy_price * 100
+                                my_sell_texts.append(f"S {p:.2f} ({pct:+.1f}%)")
+                                current_buy_price = None 
+                            else:
+                                my_sell_texts.append(f"S {p:.2f}")
+                    except: pass
+        
+        if my_buy_dates:
+            fig.add_trace(go.Scatter(x=my_buy_dates, y=my_buy_prices, mode='text', text=my_buy_texts,
+                textfont=dict(color='#f85149', size=14, weight='bold'), name='我的买入', showlegend=False), row=1, col=1)
+        if my_sell_dates:
+            fig.add_trace(go.Scatter(x=my_sell_dates, y=my_sell_prices, mode='text', text=my_sell_texts,
+                textfont=dict(color='#3fb950', size=14, weight='bold'), name='我的卖出', showlegend=False), row=1, col=1)
+
+        vol_colors = ['#f85149' if c >= o else '#3fb950' for c, o in zip(df['close'], df['open'])]
+        fig.add_trace(go.Bar(x=df.index, y=df['volume'], marker_color=vol_colors, name='成交量', showlegend=False), row=2, col=1)
+        fig.add_trace(go.Scatter(x=df.index, y=df['vol_ma20'], line=dict(color='#d29922', width=1), name='20日均量', showlegend=False), row=2, col=1)
+
+        macd_colors = ['#f85149' if v >= 0 else '#3fb950' for v in df['macd_hist']]
+        fig.add_trace(go.Bar(x=df.index, y=df['macd_hist'], marker_color=macd_colors, name='MACD', showlegend=False), row=3, col=1)
+        fig.add_trace(go.Scatter(x=df.index, y=df['dif'], line=dict(color='#d29922', width=1), name='DIF', showlegend=False), row=3, col=1)
+        fig.add_trace(go.Scatter(x=df.index, y=df['dea'], line=dict(color='#58a6ff', width=1), name='DEA', showlegend=False), row=3, col=1)
+
+        start_idx = max(0, len(df) - 120)
+        default_range = [df.index[start_idx], df.index[-1]]
+        
+        y_min = df['low'].min() * 0.85
+        y_max = df['high'].max() * 1.15
+
+        chart_height = 1200 if st.session_state['is_fullscreen'] else 800
+
+        fig.update_layout(
+            height=chart_height,
+            xaxis_rangeslider_visible=False, 
+            template=plotly_template,
+            margin=dict(l=10, r=10, t=10, b=10),
+            paper_bgcolor='rgba(0,0,0,0)', 
+            plot_bgcolor='rgba(0,0,0,0)',
+            dragmode='pan',
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+        )
+        
+        fig.update_yaxes(range=[y_min, y_max], row=1, col=1)
+        fig.update_xaxes(
+            range=default_range, 
+            rangebreaks=[dict(bounds=["sat", "mon"])] if freq_code == "d" else [],
+            rangeslider_visible=False
+        )
+
+        st.plotly_chart(fig, use_container_width=True, config={
+            'displayModeBar': False,
+            'scrollZoom': True
+        })
+        st.markdown("</div>", unsafe_allow_html=True)
 
 else:
     st.info("👆 请在上方确认参数，并点击「应用参数并重新推演」。")
