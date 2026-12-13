@@ -305,7 +305,6 @@ if submitted:
         st.error("数据拉取失败，或该周期历史数据不足。")
         st.session_state['backtest_data'] = None
     else:
-        # 基础均线
         df['ma5'] = df['close'].rolling(5).mean()
         df['ma10'] = df['close'].rolling(10).mean()
         df['ma20'] = df['close'].rolling(20).mean()
@@ -313,7 +312,6 @@ if submitted:
         df['ma120'] = df['close'].rolling(120).mean()
         df['ma250'] = df['close'].rolling(250).mean()
         
-        # 防守均线组（用于AI寻优）
         for m in range(5, 11):
             df[f'ma{m}'] = df['close'].rolling(m).mean()
         
@@ -329,7 +327,6 @@ if submitted:
 
         best_ma_defend = None
 
-        # ================== AI 寻优（864种组合） ==================
         if strategy_mode == "模式B：MACD 纯波段" and ai_optimize:
             best_score = -9999999
             best_params = {}
@@ -364,7 +361,6 @@ if submitted:
                                         if s_mode == "MACD死叉 (DIF下穿DEA)" and prev_row['dif'] >= prev_row['dea'] and row['dif'] < row['dea']: sig = True
                                         if s_mode == "MACD红柱缩短" and row['macd_hist'] > 0 and row['macd_hist'] < prev_row['macd_hist']: sig = True
                                         
-                                        # 动态防守均线判定
                                         if row['close'] < row[f'ma{ma_def}']: sig = True
                                         
                                         if sig:
@@ -386,7 +382,6 @@ if submitted:
                 macd_sl = best_params['sl']
                 macd_tp = best_params['tp']
 
-        # 正常回测
         current_close = df['close'].iloc[-1]
         current_ma20 = df['ma20'].iloc[-1]
         current_ma60 = df[f'ma{ma_days}'].iloc[-1]
@@ -452,7 +447,6 @@ if submitted:
                     elif macd_sell_mode == "MACD红柱缩短":
                         if row['macd_hist'] > 0 and row['macd_hist'] < prev_row['macd_hist']: sell_signal = True
                     
-                    # 这里的防守线：如果是AI寻优，用最优防守线；否则默认用MA5
                     check_ma = best_ma_defend if best_ma_defend else 5
                     if row['close'] < row[f'ma{check_ma}']: sell_signal = True
                 
@@ -502,50 +496,76 @@ if st.session_state['backtest_data'] is not None:
         st.session_state['is_fullscreen'] = False
 
     sys_amounts = []
-    for tr in trade_records:
+    for i, tr in enumerate(trade_records):
         buy_cost = tr['buy_price'] * trade_lots * 100 * (1 + buy_fee)
         sell_revenue = tr['sell_price'] * trade_lots * 100 * (1 - sell_fee)
         tr['profit_amt'] = sell_revenue - buy_cost
         tr['hold_days'] = (tr['sell_date'] - tr['buy_date']).days
+        tr['seq'] = i + 1
         sys_amounts.append(tr['profit_amt'])
 
+    # 解析真实交易（修复：支持未平仓和做T）
     my_real_trades = []
     current_buy = None
     if final_trades_text:
-        lines = final_trades_text.strip().split('\n')
-        for line in lines:
+        # 先按日期和买卖排序，保证逻辑正确
+        raw_lines = final_trades_text.strip().split('\n')
+        parsed_raw = []
+        for line in raw_lines:
             parts = line.split(',')
             if len(parts) >= 4:
                 try:
-                    d_str = parts[0].strip()
-                    d = pd.to_datetime(d_str).strftime('%Y-%m-%d')
+                    d = pd.to_datetime(parts[0].strip()).strftime('%Y-%m-%d')
                     stock_code = parts[1].strip()[-6:]
                     typ = parts[2].strip()
                     p = float(parts[3].strip())
                     lots = int(parts[4].strip()) if len(parts) >= 5 else 1 
-                    
                     if stock_code == code_input[-6:]:
-                        if typ in ['买', 'B', 'b']:
-                            current_buy = {'date': d, 'price': p, 'lots': lots}
-                        elif typ in ['卖', 'S', 's']:
-                            if current_buy:
-                                buy_cost = current_buy['price'] * current_buy['lots'] * 100 * (1 + buy_fee)
-                                sell_revenue = p * current_buy['lots'] * 100 * (1 - sell_fee)
-                                profit_amt = sell_revenue - buy_cost
-                                pct = (sell_revenue - buy_cost) / buy_cost * 100
-                                h_days = (pd.to_datetime(d) - pd.to_datetime(current_buy['date'])).days
-                                
-                                my_real_trades.append({
-                                    'buy_date': current_buy['date'], 'buy_price': current_buy['price'], 'lots': current_buy['lots'],
-                                    'sell_date': d, 'sell_price': p, 'pct': pct, 'profit_amt': profit_amt, 'hold_days': h_days
-                                })
-                                current_buy = None
-                            else:
-                                my_real_trades.append({
-                                    'buy_date': '--', 'buy_price': 0, 'lots': lots,
-                                    'sell_date': d, 'sell_price': p, 'pct': 0, 'profit_amt': 0, 'hold_days': 0
-                                })
+                        # 买入排前面，卖出排后面（处理做T）
+                        sort_order = 0 if typ in ['买', 'B', 'b'] else 1
+                        parsed_raw.append({'date': d, 'type': typ, 'price': p, 'lots': lots, 'sort': sort_order})
                 except: pass
+        
+        parsed_raw.sort(key=lambda x: (x['date'], x['sort']))
+        
+        seq = 1
+        for item in parsed_raw:
+            if item['type'] in ['买', 'B', 'b']:
+                if current_buy: # 如果连续买，不合并，暂时覆盖（正常是一买一卖）
+                    current_buy = item 
+                else:
+                    current_buy = item
+            elif item['type'] in ['卖', 'S', 's']:
+                if current_buy:
+                    # 检查是否同一天（做T）
+                    is_t = (current_buy['date'] == item['date'])
+                    profit_amt = (item['price'] - current_buy['price']) * current_buy['lots'] * 100 - (current_buy['price'] + item['price']) * current_buy['lots'] * 100 * buy_fee
+                    pct = (item['price'] - current_buy['price']) / current_buy['price'] * 100
+                    h_days = (pd.to_datetime(item['date']) - pd.to_datetime(current_buy['date'])).days
+                    
+                    my_real_trades.append({
+                        'buy_date': current_buy['date'], 'buy_price': current_buy['price'], 'lots': current_buy['lots'],
+                        'sell_date': item['date'], 'sell_price': item['price'], 'pct': pct, 'profit_amt': profit_amt, 
+                        'hold_days': h_days, 'seq': seq, 'is_t': is_t
+                    })
+                    seq += 1
+                    current_buy = None
+                else:
+                    my_real_trades.append({
+                        'buy_date': '--', 'buy_price': 0, 'lots': item['lots'],
+                        'sell_date': item['date'], 'sell_price': item['price'], 'pct': 0, 'profit_amt': 0, 
+                        'hold_days': 0, 'seq': seq, 'is_t': False
+                    })
+                    seq += 1
+                    
+        # 拯救最后的未平仓买单
+        if current_buy:
+            my_real_trades.append({
+                'buy_date': current_buy['date'], 'buy_price': current_buy['price'], 'lots': current_buy['lots'],
+                'sell_date': None, 'sell_price': None, 'pct': 0, 'profit_amt': 0, 
+                'hold_days': (datetime.today() - pd.to_datetime(current_buy['date'])).days, 
+                'seq': seq, 'is_t': False
+            })
 
     if st.session_state['is_fullscreen']:
         col_right = st.container()
@@ -589,12 +609,12 @@ if st.session_state['backtest_data'] is not None:
                         color = "#f85149" if tr['pct'] > 0 else "#3fb950"
                         st.markdown(f"""
                         <div class='v-trade-card'>
-                            <div class='v-trade-b'>B (买)</div>
+                            <div class='v-trade-b'>B{tr['seq']} (买)</div>
                             <div class='text-main' style='font-size:12px;'>均价 {tr['buy_price']:.2f} | {trade_lots}手</div>
                             <div class='text-sub' style='font-size:12px;'>日期：{tr['buy_date'].strftime('%Y-%m-%d')}</div>
                         </div>
                         <div class='v-trade-card' style='margin-top:-4px;'>
-                            <div class='v-trade-s'>S (卖)</div>
+                            <div class='v-trade-s'>S{tr['seq']} (卖)</div>
                             <div class='text-main' style='font-size:12px;'>均价 {tr['sell_price']:.2f}</div>
                             <div style='color:{color}; font-size:12px;'>{tr['sell_date'].strftime('%Y-%m-%d')} ({tr['pct']:+.2f}%) | 金额:{tr['profit_amt']:+.2f}元</div>
                         </div>
@@ -636,20 +656,29 @@ if st.session_state['backtest_data'] is not None:
                 if my_real_trades:
                     for tr in my_real_trades[::-1]: 
                         color = "#f85149" if tr['pct'] > 0 else "#3fb950"
+                        # 处理未平仓展示
+                        s_date_str = "持仓中" if not tr['sell_date'] else tr['sell_date']
+                        s_price_str = "未卖出" if not tr['sell_price'] else f"{tr['sell_price']:.2f}"
+                        profit_str = "浮动盈亏" if not tr['sell_date'] else f"{tr['profit_amt']:+.2f}元"
+                        
+                        # 判断是否是做T
+                        b_tag = f"T{tr['seq']} (做T)" if tr['is_t'] else f"B{tr['seq']} (买)"
+                        s_tag = f"T{tr['seq']} (做T)" if tr['is_t'] else f"S{tr['seq']} (卖)"
+                        
                         st.markdown(f"""
                         <div class='v-trade-card'>
-                            <div class='v-trade-b'>B (买)</div>
+                            <div class='v-trade-b'>{b_tag}</div>
                             <div class='text-main' style='font-size:12px;'>均价 {tr['buy_price']:.2f} | {tr['lots']}手</div>
                             <div class='text-sub' style='font-size:12px;'>日期：{tr['buy_date']}</div>
                         </div>
                         <div class='v-trade-card' style='margin-top:-4px;'>
-                            <div class='v-trade-s'>S (卖)</div>
-                            <div class='text-main' style='font-size:12px;'>均价 {tr['sell_price']:.2f}</div>
-                            <div style='color:{color}; font-size:12px;'>{tr['sell_date']} ({tr['pct']:+.2f}%) | 金额:{tr['profit_amt']:+.2f}元</div>
+                            <div class='v-trade-s'>{s_tag}</div>
+                            <div class='text-main' style='font-size:12px;'>均价 {s_price_str}</div>
+                            <div style='color:{color}; font-size:12px;'>{s_date_str} ({tr['pct']:+.2f}%) | {profit_str}</div>
                         </div>
                         """, unsafe_allow_html=True)
                     
-                    my_amounts = [t['profit_amt'] for t in my_real_trades if t['buy_date'] != '--']
+                    my_amounts = [t['profit_amt'] for t in my_real_trades if t['sell_date']]
                     if len(my_amounts) > 0:
                         my_total = len(my_amounts)
                         my_win = sum(1 for p in my_amounts if p > 0)
@@ -663,7 +692,7 @@ if st.session_state['backtest_data'] is not None:
                         my_pnl_ratio = my_avg_profit / my_avg_loss if my_avg_loss > 0 else 0
                         my_max_profit = max(my_amounts)
                         my_max_loss = min(my_amounts)
-                        my_avg_hold = np.mean([t['hold_days'] for t in my_real_trades if t['buy_date'] != '--'])
+                        my_avg_hold = np.mean([t['hold_days'] for t in my_real_trades if t['sell_date']])
 
                         st.markdown(f"""
                         <div class='v-card' style='border-color: #58a6ff;'>
@@ -685,8 +714,13 @@ if st.session_state['backtest_data'] is not None:
                     st.info("该股票暂无真实交易记录。")
 
     with col_right:
-        st.toggle("⛶ 开启 / 关闭 K线全屏展示", key="is_fullscreen")
-        
+        # 顶部控制栏（全屏按钮 + 色带开关）
+        c_ctrl1, c_ctrl2 = st.columns([1, 1])
+        with c_ctrl1:
+            st.toggle("⛶ 开启 / 关闭 K线全屏展示", key="is_fullscreen")
+        with c_ctrl2:
+            band_mode = st.selectbox("🎨 交易色带显示", ["全部显示", "仅显示我的实盘", "仅显示系统测试", "关闭色带"])
+            
         st.markdown("<div class='v-card'>", unsafe_allow_html=True)
         
         st.markdown(f"<div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>{freq_label}展示 (前复权)</div>", unsafe_allow_html=True)
@@ -694,10 +728,10 @@ if st.session_state['backtest_data'] is not None:
         st.markdown("""
         <div style='background-color: rgba(88, 166, 255, 0.1); padding: 8px; border-radius: 6px; font-size: 13px; color: #8b949e; margin-bottom: 10px;'>
             <b>💡 符号说明：</b> 
-            <span style='color:#f85149; font-weight:bold;'>红字 B</span> = 我的真实买入 | 
-            <span style='color:#3fb950; font-weight:bold;'>绿字 S</span> = 我的真实卖出 | 
-            <span style='color:#f85149;'>▲ 向上红三角</span> = 系统回测买点 | 
-            <span style='color:#3fb950;'>▼ 向下绿三角</span> = 系统回测卖点（悬停/点击可见详情）
+            <span style='color:#f85149; font-weight:bold;'>B (红)</span> = 买入 | 
+            <span style='color:#3fb950; font-weight:bold;'>S (绿)</span> = 卖出 | 
+            <span style='color:#d29922; font-weight:bold;'>T (橙)</span> = 同一天做T | 
+            <span style='color:#8b949e;'>色带垫底(红盈绿亏)不影响K线</span>
         </div>
         """, unsafe_allow_html=True)
 
@@ -718,85 +752,93 @@ if st.session_state['backtest_data'] is not None:
         fig.add_trace(go.Scatter(x=df.index, y=df['ma120'], line=dict(color='#7d8590', width=1.5), name='MA120'), row=1, col=1)
         fig.add_trace(go.Scatter(x=df.index, y=df['ma250'], line=dict(color='#e3b341', width=1.5), name='MA250'), row=1, col=1)
         
-        # 🌟 展示 AI 选出的最优防守线
         if best_ma_defend:
             fig.add_trace(go.Scatter(
                 x=df.index, y=df[f'ma{best_ma_defend}'], 
-                line=dict(color='#00ffff', width=2.5, dash='dash'), # 青色虚线，加粗
+                line=dict(color='#00ffff', width=2.5, dash='dash'),
                 name=f'最优防守线(MA{best_ma_defend})'
             ), row=1, col=1)
 
+        # ================== 1. 绘制系统色带与买卖点 ==================
+        if trade_records and band_mode in ["全部显示", "仅显示系统测试"]:
+            for tr in trade_records:
+                # 画色带 (layer='below' 保证在K线下面)
+                color = 'rgba(248, 81, 73, 0.1)' if tr['pct'] > 0 else 'rgba(63, 185, 80, 0.1)'
+                fig.add_shape(type="rect",
+                    x0=tr['buy_date'], y0=0, x1=tr['sell_date'], y1=1,
+                    xref="x", yref="paper", fillcolor=color, opacity=1, layer="below", line_width=0)
+
         if trade_records:
             buy_dates = [tr['buy_date'] for tr in trade_records]
-            buy_y = []
-            buy_hover = []
-            for tr in trade_records:
-                if tr['buy_date'] in df.index:
-                    buy_y.append(df.loc[tr['buy_date'], 'low'] * 0.985)
-                else:
-                    buy_y.append(tr['buy_price'] * 0.98)
-                buy_hover.append(f"<b>系统买入</b><br>日期: {tr['buy_date'].strftime('%Y-%m-%d')}<br>价格: {tr['buy_price']:.2f}")
-                
+            buy_y = [tr['buy_price'] for tr in trade_records]
+            buy_hover = [f"<b>系统买入 {tr['seq']}</b><br>日期: {tr['buy_date'].strftime('%Y-%m-%d')}<br>价格: {tr['buy_price']:.2f}" for tr in trade_records]
+            
             sell_dates = [tr['sell_date'] for tr in trade_records]
-            sell_y = []
+            sell_y = [tr['sell_price'] for tr in trade_records]
             sell_hover = []
             for tr in trade_records:
-                if tr['sell_date'] in df.index:
-                    sell_y.append(df.loc[tr['sell_date'], 'high'] * 1.015)
-                else:
-                    sell_y.append(tr['sell_price'] * 1.02)
-                
                 pct_col = '#f85149' if tr['pct'] > 0 else '#3fb950'
                 amt_col = '#f85149' if tr['profit_amt'] > 0 else '#3fb950'
-                sell_hover.append(f"<b>系统卖出</b><br>日期: {tr['sell_date'].strftime('%Y-%m-%d')}<br>价格: {tr['sell_price']:.2f}<br>盈亏比例: <span style='color:{pct_col};'>{tr['pct']:+.2f}%</span><br>盈亏金额: <span style='color:{amt_col};'>{tr['profit_amt']:+.2f}元</span>")
+                sell_hover.append(f"<b>系统卖出 {tr['seq']}</b><br>日期: {tr['sell_date'].strftime('%Y-%m-%d')}<br>价格: {tr['sell_price']:.2f}<br>盈亏比例: <span style='color:{pct_col};'>{tr['pct']:+.2f}%</span><br>盈亏金额: <span style='color:{amt_col};'>{tr['profit_amt']:+.2f}元</span>")
             
             fig.add_trace(go.Scatter(x=buy_dates, y=buy_y, mode='markers',
-                marker=dict(symbol='triangle-up', size=10, color='#f85149', line=dict(width=1, color='white')),
+                marker=dict(symbol='triangle-up', size=12, color='#f85149', line=dict(width=1, color='white')),
                 hovertext=buy_hover, hoverinfo='text', name='系统买点', showlegend=False), row=1, col=1)
             
             fig.add_trace(go.Scatter(x=sell_dates, y=sell_y, mode='markers',
-                marker=dict(symbol='triangle-down', size=10, color='#3fb950', line=dict(width=1, color='white')),
+                marker=dict(symbol='triangle-down', size=12, color='#3fb950', line=dict(width=1, color='white')),
                 hovertext=sell_hover, hoverinfo='text', name='系统卖点', showlegend=False), row=1, col=1)
 
-        my_buy_dates, my_buy_y, my_buy_hover = [], [], []
-        my_sell_dates, my_sell_y, my_sell_hover = [], [], []
-        
+        # ================== 2. 绘制真实色带与买卖点 ==================
+        if my_real_trades and band_mode in ["全部显示", "仅显示我的实盘"]:
+            for tr in my_real_trades:
+                if tr['sell_date']: # 平仓色带
+                    color = 'rgba(248, 81, 73, 0.2)' if tr['pct'] > 0 else 'rgba(63, 185, 80, 0.2)'
+                    fig.add_shape(type="rect",
+                        x0=tr['buy_date'], y0=0, x1=tr['sell_date'], y1=1,
+                        xref="x", yref="paper", fillcolor=color, opacity=1, layer="below", line_width=0)
+                else: # 未平仓色带，一直画到最后一天
+                    last_date = df.index[-1]
+                    fig.add_shape(type="rect",
+                        x0=tr['buy_date'], y0=0, x1=last_date, y1=1,
+                        xref="x", yref="paper", fillcolor='rgba(210, 153, 34, 0.15)', opacity=1, layer="below", line_width=0)
+
         if my_real_trades:
+            my_buy_dates, my_buy_y, my_buy_text, my_buy_hover = [], [], [], []
+            my_sell_dates, my_sell_y, my_sell_text, my_sell_hover = [], [], [], []
+            
             for tr in my_real_trades:
                 if tr['buy_date'] != '--':
-                    bd = pd.to_datetime(tr['buy_date'])
-                    my_buy_dates.append(bd)
-                    if bd in df.index:
-                        my_buy_y.append(df.loc[bd, 'low'] * 0.995)
-                    else:
-                        my_buy_y.append(tr['buy_price'] * 0.98)
-                    my_buy_hover.append(f"<b>我的真实买入</b><br>日期: {tr['buy_date']}<br>价格: {tr['buy_price']:.2f}<br>手数: {tr['lots']}手")
+                    my_buy_dates.append(pd.to_datetime(tr['buy_date']))
+                    my_buy_y.append(tr['buy_price'])
+                    b_txt = f"T{tr['seq']}" if tr['is_t'] else f"B{tr['seq']}"
+                    my_buy_text.append(b_txt)
+                    my_buy_hover.append(f"<b>我的买入 {tr['seq']}</b><br>日期: {tr['buy_date']}<br>价格: {tr['buy_price']:.2f}<br>手数: {tr['lots']}手")
                     
                 if tr['sell_date']:
-                    sd = pd.to_datetime(tr['sell_date'])
-                    my_sell_dates.append(sd)
-                    if sd in df.index:
-                        my_sell_y.append(df.loc[sd, 'high'] * 1.005)
-                    else:
-                        my_sell_y.append(tr['sell_price'] * 1.02)
-                    
+                    my_sell_dates.append(pd.to_datetime(tr['sell_date']))
+                    my_sell_y.append(tr['sell_price'])
+                    s_txt = f"T{tr['seq']}" if tr['is_t'] else f"S{tr['seq']}"
+                    my_sell_text.append(s_txt)
                     pct_col = '#f85149' if tr['pct'] > 0 else '#3fb950'
                     amt_col = '#f85149' if tr['profit_amt'] > 0 else '#3fb950'
-                    my_sell_hover.append(f"<b>我的真实卖出</b><br>日期: {tr['sell_date']}<br>价格: {tr['sell_price']:.2f}<br>盈亏比例: <span style='color:{pct_col};'>{tr['pct']:+.2f}%</span><br>盈亏金额: <span style='color:{amt_col};'>{tr['profit_amt']:+.2f}元</span>")
+                    my_sell_hover.append(f"<b>我的卖出 {tr['seq']}</b><br>日期: {tr['sell_date']}<br>价格: {tr['sell_price']:.2f}<br>盈亏比例: <span style='color:{pct_col};'>{tr['pct']:+.2f}%</span><br>盈亏金额: <span style='color:{amt_col};'>{tr['profit_amt']:+.2f}元</span>")
         
-        if my_buy_dates:
-            fig.add_trace(go.Scatter(x=my_buy_dates, y=my_buy_y, mode='markers+text',
-                marker=dict(symbol='circle', size=8, color='#f85149'),
-                text=['B'] * len(my_buy_dates), textposition='bottom center',
-                textfont=dict(color='#f85149', size=14, weight='bold'),
-                hovertext=my_buy_hover, hoverinfo='text', name='我的买入', showlegend=False), row=1, col=1)
-            
-        if my_sell_dates:
-            fig.add_trace(go.Scatter(x=my_sell_dates, y=my_sell_y, mode='markers+text',
-                marker=dict(symbol='circle', size=8, color='#3fb950'),
-                text=['S'] * len(my_sell_dates), textposition='top center',
-                textfont=dict(color='#3fb950', size=14, weight='bold'),
-                hovertext=my_sell_hover, hoverinfo='text', name='我的卖出', showlegend=False), row=1, col=1)
+            # 买入点 (B 或 T)
+            if my_buy_dates:
+                fig.add_trace(go.Scatter(x=my_buy_dates, y=my_buy_y, mode='markers+text',
+                    marker=dict(symbol='circle', size=12, color='#f85149' if not tr['is_t'] else '#d29922'),
+                    text=my_buy_text, textposition='bottom center',
+                    textfont=dict(color='#f85149' if not tr['is_t'] else '#d29922', size=14, weight='bold'),
+                    hovertext=my_buy_hover, hoverinfo='text', name='我的买入', showlegend=False), row=1, col=1)
+                
+            # 卖出点 (S 或 T)
+            if my_sell_dates:
+                fig.add_trace(go.Scatter(x=my_sell_dates, y=my_sell_y, mode='markers+text',
+                    marker=dict(symbol='circle', size=12, color='#3fb950' if not tr['is_t'] else '#d29922'),
+                    text=my_sell_text, textposition='top center',
+                    textfont=dict(color='#3fb950' if not tr['is_t'] else '#d29922', size=14, weight='bold'),
+                    hovertext=my_sell_hover, hoverinfo='text', name='我的卖出', showlegend=False), row=1, col=1)
 
         vol_colors = ['#f85149' if c >= o else '#3fb950' for c, o in zip(df['close'], df['open'])]
         fig.add_trace(go.Bar(x=df.index, y=df['volume'], marker_color=vol_colors, name='成交量', showlegend=False), row=2, col=1)
