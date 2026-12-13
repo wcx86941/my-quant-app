@@ -8,10 +8,19 @@ from datetime import datetime
 # --- 页面基础设置 ---
 st.set_page_config(page_title="量化复盘工作台", layout="wide")
 
-# 🌟 默认关闭暗黑模式（白天用清晰）
+# 1. 日夜主题切换
 is_dark = st.sidebar.toggle("🌙 切换为暗黑模式", value=False)
 
-# 只写纯 CSS 规则，不要在这里写 <style> 标签
+# 2. 个人真实买卖点输入
+st.sidebar.markdown("### 🎯 我的真实实战记录")
+st.sidebar.markdown("<span style='font-size:12px; color:gray;'>格式：日期,类型(买/卖),价格。换行输入多条。</span>", unsafe_allow_html=True)
+my_trades_input = st.sidebar.text_area(
+    "输入你的真实买卖点",
+    value="2024-02-05,买,218.50\n2024-03-15,卖,245.00",
+    height=150
+)
+
+# 纯 CSS 规则
 base_css = """
     .v-card { border-radius: 10px; padding: 16px; margin-bottom: 16px; }
     .v-card-blue { border: 2px solid #58a6ff; }
@@ -59,7 +68,6 @@ else:
     """
     plotly_template = "plotly_white"
 
-# 🌟 统一封装进一个 st.markdown 中，彻底解决代码裸露的问题
 st.markdown(f"<style>{base_css}{theme_css}</style>", unsafe_allow_html=True)
 
 text_color = "white" if is_dark else "#24292f"
@@ -142,8 +150,13 @@ if submitted:
         st.error("数据拉取失败，或该周期历史数据不足。")
     else:
         # 指标计算
+        df['ma5'] = df['close'].rolling(5).mean()
+        df['ma10'] = df['close'].rolling(10).mean()
         df['ma20'] = df['close'].rolling(20).mean()
         df[f'ma{ma_days}'] = df['close'].rolling(ma_days).mean()
+        df['ma120'] = df['close'].rolling(120).mean()
+        df['ma250'] = df['close'].rolling(250).mean()
+        
         df['vol_ma20'] = df['volume'].rolling(20).mean()
         df['pct_3d'] = df['close'].pct_change(3) * 100
         
@@ -213,8 +226,8 @@ if submitted:
                         trades.append(pct_change)
                         in_position = False
                         trade_records.append({
-                            "buy_date": entry_date.strftime('%Y-%m-%d'),
-                            "sell_date": row.name.strftime('%Y-%m-%d'),
+                            "buy_date": entry_date,
+                            "sell_date": row.name,
                             "buy_price": entry_price,
                             "sell_price": row['close'],
                             "pct": pct_change
@@ -259,12 +272,12 @@ if submitted:
                     <div class='v-trade-card'>
                         <div class='v-trade-b'>B (买)</div>
                         <div class='text-main' style='font-size:12px;'>均价 {tr['buy_price']:.2f}</div>
-                        <div class='text-sub' style='font-size:12px;'>尾盘确认：{tr['buy_date']}</div>
+                        <div class='text-sub' style='font-size:12px;'>尾盘确认：{tr['buy_date'].strftime('%Y-%m-%d')}</div>
                     </div>
                     <div class='v-trade-card' style='margin-top:-4px;'>
                         <div class='v-trade-s'>S (卖)</div>
                         <div class='text-main' style='font-size:12px;'>均价 {tr['sell_price']:.2f}</div>
-                        <div style='color:{color}; font-size:12px;'>{tr['sell_date']} ({pct:+.2f}%)</div>
+                        <div style='color:{color}; font-size:12px;'>{tr['sell_date'].strftime('%Y-%m-%d')} ({pct:+.2f}%)</div>
                     </div>
                     """, unsafe_allow_html=True)
             else:
@@ -276,10 +289,97 @@ if submitted:
             st.markdown("<div class='v-card'>", unsafe_allow_html=True)
             st.markdown(f"<div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>{freq_label}展示 (前复权) <span style='font-size:12px; color:#8b949e;'>(💡按住图表可左右拖动)</span></div>", unsafe_allow_html=True)
             
-            fig = go.Figure(data=[go.Candlestick(x=df.index, open=df['open'], high=df['high'], low=df['low'], close=df['close'], increasing_line_color='#f85149', decreasing_line_color='#3fb950')])
-            fig.add_trace(go.Scatter(x=df.index, y=df['ma20'], line=dict(color='#d29922', width=1.5), name='MA20'))
-            fig.add_trace(go.Scatter(x=df.index, y=df[f'ma{ma_days}'], line=dict(color='#58a6ff', width=1.5), name=f'MA{ma_days}'))
+            fig = go.Figure(data=[go.Candlestick(
+                x=df.index, open=df['open'], high=df['high'], low=df['low'], close=df['close'], 
+                increasing_fillcolor='#f85149', increasing_line_color='#f85149', 
+                decreasing_fillcolor='#3fb950', decreasing_line_color='#3fb950', 
+                line=dict(width=1)
+            )])
             
+            # 均线
+            fig.add_trace(go.Scatter(x=df.index, y=df['ma5'], line=dict(color='#a371f7', width=1.2), name='MA5'))
+            fig.add_trace(go.Scatter(x=df.index, y=df['ma10'], line=dict(color='#db61a2', width=1.2), name='MA10'))
+            fig.add_trace(go.Scatter(x=df.index, y=df['ma20'], line=dict(color='#d29922', width=1.2), name='MA20'))
+            fig.add_trace(go.Scatter(x=df.index, y=df[f'ma{ma_days}'], line=dict(color='#58a6ff', width=1.2), name=f'MA{ma_days}'))
+            fig.add_trace(go.Scatter(x=df.index, y=df['ma120'], line=dict(color='#7d8590', width=1.5), name='MA120(半年线)'))
+            fig.add_trace(go.Scatter(x=df.index, y=df['ma250'], line=dict(color='#e3b341', width=1.5), name='MA250(年线)'))
+
+            # 🌟 6. 系统回测买卖点 (三角箭头 + 价格/盈亏标注)
+            if trade_records:
+                buy_dates = [tr['buy_date'] for tr in trade_records]
+                buy_prices = [tr['buy_price'] * 0.97 for tr in trade_records] 
+                sell_dates = [tr['sell_date'] for tr in trade_records]
+                sell_prices = [tr['sell_price'] * 1.03 for tr in trade_records]
+                
+                # 系统买入标注
+                fig.add_trace(go.Scatter(
+                    x=buy_dates, y=buy_prices, mode='markers+text',
+                    marker=dict(symbol='triangle-up', size=10, color='#f85149', line=dict(width=1, color='white')),
+                    text=[f"{tr['buy_price']:.2f}" for tr in trade_records],
+                    textposition='bottom center', textfont=dict(color='#f85149', size=10),
+                    name='系统买点', showlegend=True
+                ))
+                # 系统卖出标注（含盈亏）
+                sell_texts = [f"{tr['sell_price']:.2f} ({tr['pct']:+.1f}%)" for tr in trade_records]
+                fig.add_trace(go.Scatter(
+                    x=sell_dates, y=sell_prices, mode='markers+text',
+                    marker=dict(symbol='triangle-down', size=10, color='#3fb950', line=dict(width=1, color='white')),
+                    text=sell_texts,
+                    textposition='top center', textfont=dict(color='#3fb950', size=10),
+                    name='系统卖点', showlegend=True
+                ))
+
+            # 🌟 7. 个人真实买卖点解析 (包含配对算盈亏)
+            my_buy_dates, my_buy_prices, my_buy_texts = [], [], []
+            my_sell_dates, my_sell_prices, my_sell_texts = [], [], []
+            
+            current_buy_price = None # 用于计算真实盈亏
+            
+            if my_trades_input:
+                lines = my_trades_input.strip().split('\n')
+                for line in lines:
+                    parts = line.split(',')
+                    if len(parts) == 3:
+                        try:
+                            d = pd.to_datetime(parts[0].strip())
+                            typ = parts[1].strip()
+                            p = float(parts[2].strip())
+                            
+                            if typ in ['买', 'B', 'b']:
+                                current_buy_price = p
+                                my_buy_dates.append(d)
+                                my_buy_prices.append(p * 0.94) # 更往下偏移，避免和系统点重叠
+                                my_buy_texts.append(f"B {p:.2f}")
+                            elif typ in ['卖', 'S', 's']:
+                                my_sell_dates.append(d)
+                                my_sell_prices.append(p * 1.06) # 更往上偏移
+                                if current_buy_price:
+                                    pct = (p - current_buy_price) / current_buy_price * 100
+                                    my_sell_texts.append(f"S {p:.2f} ({pct:+.1f}%)")
+                                    current_buy_price = None # 配对后重置
+                                else:
+                                    my_sell_texts.append(f"S {p:.2f}")
+                        except:
+                            pass
+            
+            # 绘制真实买入点
+            if my_buy_dates:
+                fig.add_trace(go.Scatter(
+                    x=my_buy_dates, y=my_buy_prices, mode='text',
+                    text=my_buy_texts,
+                    textfont=dict(color='#f85149', size=14, weight='bold'), 
+                    name='我的真实买入(B)', showlegend=True
+                ))
+            
+            # 绘制真实卖出点
+            if my_sell_dates:
+                fig.add_trace(go.Scatter(
+                    x=my_sell_dates, y=my_sell_prices, mode='text',
+                    text=my_sell_texts,
+                    textfont=dict(color='#3fb950', size=14, weight='bold'), 
+                    name='我的真实卖出(S)', showlegend=True
+                ))
+
             start_idx = max(0, len(df) - 120)
             default_range = [df.index[start_idx], df.index[-1]]
 
@@ -294,7 +394,8 @@ if submitted:
                     range=default_range, 
                     rangebreaks=[dict(bounds=["sat", "mon"])] if freq_code == "d" else [] 
                 ),
-                dragmode='pan'
+                dragmode='pan',
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
             )
             st.plotly_chart(fig, use_container_width=True, config={'scrollZoom': True})
             st.markdown("</div>", unsafe_allow_html=True)
