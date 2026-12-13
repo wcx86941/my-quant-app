@@ -11,15 +11,24 @@ st.set_page_config(page_title="量化复盘工作台", layout="wide")
 
 is_dark = st.sidebar.toggle("🌙 切换为暗黑模式", value=False)
 
-# 个人真实买卖点输入（默认为空，不填假数据）
+# 🌟 将侧边栏输入框放入 Form 中，增加保存按钮
 st.sidebar.markdown("### 🎯 我的真实实战记录")
 st.sidebar.markdown("<span style='font-size:12px; color:gray;'>格式：日期,买/卖,价格,手数(可选)。<br>如：2024-02-05,买,218.50,2</span>", unsafe_allow_html=True)
-my_trades_input = st.sidebar.text_area(
-    "输入你的真实买卖点",
-    value="", 
-    placeholder="请在左侧输入你的真实买卖记录...",
-    height=150
-)
+
+with st.sidebar.form("my_trades_form"):
+    my_trades_input = st.text_area(
+        "输入你的真实买卖点",
+        value=st.session_state.get('my_trades_text', ""), 
+        placeholder="请在左侧输入你的真实买卖记录...",
+        height=200
+    )
+    # 增加一个显式的保存按钮
+    submit_trades = st.form_submit_button("💾 保存个人记录并刷新", use_container_width=True)
+    if submit_trades:
+        st.session_state['my_trades_text'] = my_trades_input
+
+# 如果之前保存过，直接使用 session_state 中的文本
+final_trades_text = st.session_state.get('my_trades_text', "")
 
 # 纯 CSS 规则
 base_css = """
@@ -280,8 +289,8 @@ if st.session_state['backtest_data'] is not None:
     # --- 数据处理：解析用户真实输入并计算金额 ---
     my_real_trades = []
     current_buy = None
-    if my_trades_input:
-        lines = my_trades_input.strip().split('\n')
+    if final_trades_text:
+        lines = final_trades_text.strip().split('\n')
         for line in lines:
             parts = line.split(',')
             if len(parts) >= 3:
@@ -376,7 +385,6 @@ if st.session_state['backtest_data'] is not None:
                         </div>
                         """, unsafe_allow_html=True)
                     
-                    # 🌟 系统汇总看板
                     if len(trade_records) > 0:
                         total_win = sum(1 for p in sys_amounts if p > 0)
                         total_loss = sum(1 for p in sys_amounts if p <= 0)
@@ -427,7 +435,6 @@ if st.session_state['backtest_data'] is not None:
                         </div>
                         """, unsafe_allow_html=True)
                     
-                    # 🌟 真实汇总看板
                     my_amounts = [t['profit_amt'] for t in my_real_trades if t['buy_date'] != '--']
                     if len(my_amounts) > 0:
                         my_total = len(my_amounts)
@@ -463,7 +470,6 @@ if st.session_state['backtest_data'] is not None:
                 else:
                     st.info("请在左侧边栏输入你的真实买卖记录。")
 
-            # 底部说明折叠面板
             with st.expander("📖 复盘数据计算说明"):
                 st.markdown(f"""
                 * **模拟买入手数**：当前设定为 **{trade_lots} 手**（1手=100股）。
