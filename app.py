@@ -9,9 +9,10 @@ from datetime import datetime
 # --- 页面基础设置 ---
 st.set_page_config(page_title="量化复盘工作台", layout="wide")
 
+# 日夜主题切换（放左侧边栏）
 is_dark = st.sidebar.toggle("🌙 切换为暗黑模式", value=False)
 
-# 个人真实买卖点输入
+# 个人真实买卖点输入（放左侧边栏）
 st.sidebar.markdown("### 🎯 我的真实实战记录")
 st.sidebar.markdown("<span style='font-size:12px; color:gray;'>格式：日期,类型(买/卖),价格。换行输入多条。</span>", unsafe_allow_html=True)
 my_trades_input = st.sidebar.text_area(
@@ -93,7 +94,7 @@ with st.form("backtest_form"):
         *   **维度1-均线系统**：M5 > M10 > M20 > M60，多头排列。
         *   **维度2-量价关系**：成交量显著放大，符合突破特征。
         *   **维度3-MACD**：零轴上方金叉，红柱放大，动能强劲。
-        *   **维度4-筹码分布**：获利盘比例极高，上方无套牢（注：用“高于过去60天均价占比”科学模拟）。
+        *   **维度4-筹码分布**：获利盘比例极高，上方无套牢。
         *   **维度5-振幅空间**：前期底部缩量横盘，当前已脱离底部区域。
         """)
         
@@ -107,10 +108,10 @@ with st.form("backtest_form"):
         st.markdown("""
         <div style='background-color: rgba(88, 166, 255, 0.1); padding: 10px; border-radius: 6px; font-size: 13px; color: #8b949e; margin-top: 10px;'>
         <b>💡 参数调节实战指南：</b><br>
-        • <b>放量倍数</b>：调大（如2.0）过滤假突破，胜率高但易踏空；调小（如1.2）买点增多，但易遇骗线。<br>
-        • <b>长期均线</b>：调大（如120/250）做右侧稳健交易，买点晚但极安全；调小（如20/30）买点早，易买在半山腰。<br>
-        • <b>涨幅过滤</b>：调大（如>8%）专抓暴力拉升，买点强易追高；调小（如>2%）做温和潜伏，易买到慢牛。<br>
-        • <b>筹码获利</b>：调大（如90%+）要求上方绝对无套牢，极强但信号少；调小（如60%）允许上方有阻力，买点多但抛压大。
+        • <b>放量倍数</b>：调大过滤假突破，胜率高但易踏空；调小买点增多，但易遇骗线。<br>
+        • <b>长期均线</b>：调大做右侧稳健交易，买点晚但极安全；调小买点早，易买在半山腰。<br>
+        • <b>涨幅过滤</b>：调大专抓暴力拉升，买点强易追高；调小做温和潜伏，易买到慢牛。<br>
+        • <b>筹码获利</b>：调大要求上方绝对无套牢，极强但信号少；调小允许上方有阻力，买点多但抛压大。
         </div>
         """, unsafe_allow_html=True)
 
@@ -136,10 +137,10 @@ with st.form("backtest_form"):
         st.markdown("""
         <div style='background-color: rgba(88, 166, 255, 0.1); padding: 10px; border-radius: 6px; font-size: 13px; color: #8b949e; margin-top: 10px;'>
         <b>💡 出场机制实战指南：</b><br>
-        • <b>固定止损</b>：数值越小（如-5%）越能控制单笔大亏，但极易被主力洗盘扫损；数值越大（如-12%）能扛震荡，但单笔回撤变大。<br>
-        • <b>移动止损</b>：只要股价创新高，止损线跟着上移。一旦回撤5%立刻清仓，这是“保住盈利、防止利润变亏损”的最佳利器。<br>
-        • <b>固定止盈</b>：到了目标价立刻卖（如15%），胜率极高，但大牛市容易“卖飞”。<br>
-        • <b>移动止盈</b>：不设固定目标，只要从最高点回落3%才卖。专吃大波段，利润最肥，但偶尔会回吐部分利润。
+        • <b>固定止损</b>：数值越小越能控制大亏，但极易被洗盘扫损；数值越大能扛震荡，但单笔回撤变大。<br>
+        • <b>移动止损</b>：只要股价创新高，止损线跟着上移。一旦回撤5%立刻清仓，防止利润变亏损。<br>
+        • <b>固定止盈</b>：到了目标价立刻卖，胜率极高，但大牛市容易“卖飞”。<br>
+        • <b>移动止盈</b>：不设固定目标，从最高点回落3%才卖。专吃大波段，利润最肥，但偶尔回吐。
         </div>
         """, unsafe_allow_html=True)
 
@@ -180,11 +181,8 @@ if submitted:
         
         df['vol_ma20'] = df['volume'].rolling(20).mean()
         df['pct_3d'] = df['close'].pct_change(3) * 100
-        
-        # 模拟筹码获利比例 
         df['profit_ratio'] = df['close'].rolling(60).apply(lambda x: (x < x[-1]).sum() / len(x) * 100, raw=True)
 
-        # MACD 计算
         exp12 = df['close'].ewm(span=12, adjust=False).mean()
         exp26 = df['close'].ewm(span=26, adjust=False).mean()
         df['dif'] = exp12 - exp26
@@ -202,129 +200,150 @@ if submitted:
         else:
             phase, tag_class, color_code = "震荡筑底/反弹", "v-tag-blue", "#58a6ff"
 
-        # --- 页面布局 ---
-        col_left, col_right = st.columns([1, 1.5])
+        trades = []
+        trade_records = []
+        in_position = False
+        entry_price = 0
+        entry_date = None
+        max_price_since_entry = 0
+        
+        for i in range(ma_days, len(df)):
+            row = df.iloc[i]
+            if not in_position:
+                if (not pd.isna(row['profit_ratio']) and
+                    row['volume'] > row['vol_ma20'] * vol_ratio and 
+                    row['close'] > row[f'ma{ma_days}'] and 
+                    row['pct_3d'] > pct_filter and
+                    row['profit_ratio'] > profit_threshold):
+                    
+                    in_position = True
+                    entry_price = row['close']
+                    entry_date = row.name
+                    max_price_since_entry = entry_price
+            else:
+                max_price_since_entry = max(max_price_since_entry, row['high'])
+                hold_days_count = (row.name - entry_date).days if freq_code=="d" else i - df.index.get_loc(entry_date)
+                pct_change = (row['close'] - entry_price) / entry_price * 100
+                
+                sell_signal = False
+                if sl_mode == "固定比例止损" and pct_change <= stop_loss: sell_signal = True
+                if sl_mode == "移动止损 (回落5%)" and (row['close'] - max_price_since_entry) / max_price_since_entry * 100 <= -5: sell_signal = True
+                
+                if tp_mode == "固定比例止盈" and pct_change >= take_profit: sell_signal = True
+                if tp_mode == "移动止盈 (回落3%)" and (row['close'] - max_price_since_entry) / max_price_since_entry * 100 <= -3 and max_price_since_entry > entry_price * 1.05: sell_signal = True
+                
+                if hold_days_count >= hold_days: sell_signal = True
+                
+                if sell_signal:
+                    trades.append(pct_change)
+                    in_position = False
+                    trade_records.append({
+                        "buy_date": entry_date,
+                        "sell_date": row.name,
+                        "buy_price": entry_price,
+                        "sell_price": row['close'],
+                        "pct": pct_change
+                    })
 
-        with col_left:
-            st.markdown(f"""
-            <div class='v-card v-card-blue'>
-                <div style='display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;'>
-                    <span style='font-weight:bold; color:{text_color};'>当前阶段判定</span>
-                    <span class='{tag_class}'>{phase}</span>
-                </div>
-                <div class='text-sub' style='font-size:14px; line-height:1.5;'>
-                    股票代码: {code_input} ({freq_label}) | 最新收盘: <span style='color:{color_code}; font-weight:bold;'>{current_close:.2f}</span>
-                </div>
-                <div class='v-strategy'>
-                    <div class='v-strategy-title'>💡 系统应对策略</div>
-                    <div class='v-strategy-text'>持股待涨。若未上车，可于尾盘 14:50 确认不破均线后逢低吸纳。</div>
-                </div>
-            </div>
-            """, unsafe_allow_html=True)
+        if len(trades) > 0:
+            win_rate = len([t for t in trades if t > 0]) / len(trades) * 100
+            avg_ret = np.mean(trades)
+        else:
+            win_rate, avg_ret = 0, 0
 
-            trades = []
-            trade_records = []
-            in_position = False
-            entry_price = 0
-            entry_date = None
-            max_price_since_entry = 0
+        # 🌟 图表区新增全屏开关（在主界面，不在侧边栏）
+        col_chk, _ = st.columns([1, 4])
+        with col_chk:
+            is_fullscreen = st.toggle("⛶ 开启K线全屏展示", value=False)
+
+        # --- 页面布局（根据全屏开关动态调整） ---
+        if is_fullscreen:
+            col_right = st.container()
+        else:
+            col_left, col_right = st.columns([1, 1.5])
             
-            for i in range(ma_days, len(df)):
-                row = df.iloc[i]
-                if not in_position:
-                    if (not pd.isna(row['profit_ratio']) and
-                        row['volume'] > row['vol_ma20'] * vol_ratio and 
-                        row['close'] > row[f'ma{ma_days}'] and 
-                        row['pct_3d'] > pct_filter and
-                        row['profit_ratio'] > profit_threshold):
-                        
-                        in_position = True
-                        entry_price = row['close']
-                        entry_date = row.name
-                        max_price_since_entry = entry_price
+            with col_left:
+                st.markdown(f"""
+                <div class='v-card v-card-blue'>
+                    <div style='display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;'>
+                        <span style='font-weight:bold; color:{text_color};'>当前阶段判定</span>
+                        <span class='{tag_class}'>{phase}</span>
+                    </div>
+                    <div class='text-sub' style='font-size:14px; line-height:1.5;'>
+                        股票代码: {code_input} ({freq_label}) | 最新收盘: <span style='color:{color_code}; font-weight:bold;'>{current_close:.2f}</span>
+                    </div>
+                    <div class='v-strategy'>
+                        <div class='v-strategy-title'>💡 系统应对策略</div>
+                        <div class='v-strategy-text'>持股待涨。若未上车，可于尾盘 14:50 确认不破均线后逢低吸纳。</div>
+                    </div>
+                </div>
+                """, unsafe_allow_html=True)
+
+                st.markdown(f"""
+                <div class='v-card'>
+                    <div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>历史阶段胜率支撑 <span style='font-size:12px; color:#8b949e; float:right;'>默认参数</span></div>
+                    <div style='display:flex; font-size:12px;' class='v-table-header'>
+                        <div style='flex:2;'>阶段</div>
+                        <div style='flex:1; text-align:center;'>胜率</div>
+                        <div style='flex:1; text-align:right;'>平均收益</div>
+                    </div>
+                    <div style='display:flex; padding:10px 0; font-size:14px;' class='v-row-highlight'>
+                        <div style='flex:2;'>上升趋势 (当前)</div>
+                        <div style='flex:1; text-align:center;'>{win_rate:.1f}%</div>
+                        <div style='flex:1; text-align:right;'>+{avg_ret:.2f}%</div>
+                    </div>
+                    <div style='display:flex; padding:10px 0; font-size:14px;' class='v-row-normal'>
+                        <div style='flex:2;'>历史全部信号 ({len(trades)}次)</div>
+                        <div style='flex:1; text-align:center;'>{win_rate:.1f}%</div>
+                        <div style='flex:1; text-align:right;'>+{avg_ret:.2f}%</div>
+                    </div>
+                </div>
+                """, unsafe_allow_html=True)
+
+                st.markdown("<div class='v-card'>", unsafe_allow_html=True)
+                st.markdown(f"<div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>我的历史实战复盘</div>", unsafe_allow_html=True)
+                if trade_records:
+                    for tr in trade_records[-5:][::-1]: 
+                        pct = tr['pct']
+                        color = "#f85149" if pct > 0 else "#3fb950"
+                        st.markdown(f"""
+                        <div class='v-trade-card'>
+                            <div class='v-trade-b'>B (买)</div>
+                            <div class='text-main' style='font-size:12px;'>均价 {tr['buy_price']:.2f}</div>
+                            <div class='text-sub' style='font-size:12px;'>尾盘确认：{tr['buy_date'].strftime('%Y-%m-%d')}</div>
+                        </div>
+                        <div class='v-trade-card' style='margin-top:-4px;'>
+                            <div class='v-trade-s'>S (卖)</div>
+                            <div class='text-main' style='font-size:12px;'>均价 {tr['sell_price']:.2f}</div>
+                            <div style='color:{color}; font-size:12px;'>{tr['sell_date'].strftime('%Y-%m-%d')} ({pct:+.2f}%)</div>
+                        </div>
+                        """, unsafe_allow_html=True)
                 else:
-                    max_price_since_entry = max(max_price_since_entry, row['high'])
-                    hold_days_count = (row.name - entry_date).days if freq_code=="d" else i - df.index.get_loc(entry_date)
-                    pct_change = (row['close'] - entry_price) / entry_price * 100
-                    
-                    sell_signal = False
-                    if sl_mode == "固定比例止损" and pct_change <= stop_loss: sell_signal = True
-                    if sl_mode == "移动止损 (回落5%)" and (row['close'] - max_price_since_entry) / max_price_since_entry * 100 <= -5: sell_signal = True
-                    
-                    if tp_mode == "固定比例止盈" and pct_change >= take_profit: sell_signal = True
-                    if tp_mode == "移动止盈 (回落3%)" and (row['close'] - max_price_since_entry) / max_price_since_entry * 100 <= -3 and max_price_since_entry > entry_price * 1.05: sell_signal = True
-                    
-                    if hold_days_count >= hold_days: sell_signal = True
-                    
-                    if sell_signal:
-                        trades.append(pct_change)
-                        in_position = False
-                        trade_records.append({
-                            "buy_date": entry_date,
-                            "sell_date": row.name,
-                            "buy_price": entry_price,
-                            "sell_price": row['close'],
-                            "pct": pct_change
-                        })
-
-            if len(trades) > 0:
-                win_rate = len([t for t in trades if t > 0]) / len(trades) * 100
-                avg_ret = np.mean(trades)
-            else:
-                win_rate, avg_ret = 0, 0
-
-            st.markdown(f"""
-            <div class='v-card'>
-                <div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>历史阶段胜率支撑 <span style='font-size:12px; color:#8b949e; float:right;'>默认参数</span></div>
-                <div style='display:flex; font-size:12px;' class='v-table-header'>
-                    <div style='flex:2;'>阶段</div>
-                    <div style='flex:1; text-align:center;'>胜率</div>
-                    <div style='flex:1; text-align:right;'>平均收益</div>
-                </div>
-                <div style='display:flex; padding:10px 0; font-size:14px;' class='v-row-highlight'>
-                    <div style='flex:2;'>上升趋势 (当前)</div>
-                    <div style='flex:1; text-align:center;'>{win_rate:.1f}%</div>
-                    <div style='flex:1; text-align:right;'>+{avg_ret:.2f}%</div>
-                </div>
-                <div style='display:flex; padding:10px 0; font-size:14px;' class='v-row-normal'>
-                    <div style='flex:2;'>历史全部信号 ({len(trades)}次)</div>
-                    <div style='flex:1; text-align:center;'>{win_rate:.1f}%</div>
-                    <div style='flex:1; text-align:right;'>+{avg_ret:.2f}%</div>
-                </div>
-            </div>
-            """, unsafe_allow_html=True)
-
-            st.markdown("<div class='v-card'>", unsafe_allow_html=True)
-            st.markdown(f"<div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>我的历史实战复盘</div>", unsafe_allow_html=True)
-            if trade_records:
-                for tr in trade_records[-5:][::-1]: 
-                    pct = tr['pct']
-                    color = "#f85149" if pct > 0 else "#3fb950"
-                    st.markdown(f"""
-                    <div class='v-trade-card'>
-                        <div class='v-trade-b'>B (买)</div>
-                        <div class='text-main' style='font-size:12px;'>均价 {tr['buy_price']:.2f}</div>
-                        <div class='text-sub' style='font-size:12px;'>尾盘确认：{tr['buy_date'].strftime('%Y-%m-%d')}</div>
-                    </div>
-                    <div class='v-trade-card' style='margin-top:-4px;'>
-                        <div class='v-trade-s'>S (卖)</div>
-                        <div class='text-main' style='font-size:12px;'>均价 {tr['sell_price']:.2f}</div>
-                        <div style='color:{color}; font-size:12px;'>{tr['sell_date'].strftime('%Y-%m-%d')} ({pct:+.2f}%)</div>
-                    </div>
-                    """, unsafe_allow_html=True)
-            else:
-                st.info("所选参数下，历史未触发交易。")
-            st.markdown("</div>", unsafe_allow_html=True)
+                    st.info("所选参数下，历史未触发交易。")
+                st.markdown("</div>", unsafe_allow_html=True)
 
         with col_right:
+            # 🌟 图表卡片区域
             st.markdown("<div class='v-card'>", unsafe_allow_html=True)
-            st.markdown(f"<div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>{freq_label}展示 (前复权) <span style='font-size:12px; color:#8b949e;'>(💡按住图表可左右拖动)</span></div>", unsafe_allow_html=True)
             
+            # 标题
+            st.markdown(f"<div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>{freq_label}展示 (前复权)</div>", unsafe_allow_html=True)
+            
+            # 🌟 符号说明：直接平铺在图表上方，一眼看清
+            st.markdown("""
+            <div style='background-color: rgba(88, 166, 255, 0.1); padding: 8px; border-radius: 6px; font-size: 13px; color: #8b949e; margin-bottom: 10px;'>
+                <b>💡 符号说明：</b> 
+                <span style='color:#f85149; font-weight:bold;'>红字 B</span> = 我的真实买入 | 
+                <span style='color:#3fb950; font-weight:bold;'>绿字 S</span> = 我的真实卖出 | 
+                <span style='color:#f85149;'>▲ 向上红三角</span> = 系统回测买点 | 
+                <span style='color:#3fb950;'>▼ 向下绿三角</span> = 系统回测卖点
+            </div>
+            """, unsafe_allow_html=True)
+
             fig = make_subplots(rows=3, cols=1, shared_xaxes=True, 
                                 vertical_spacing=0.03, 
                                 row_heights=[0.6, 0.2, 0.2])
 
-            # 图1：K线
             fig.add_trace(go.Candlestick(
                 x=df.index, open=df['open'], high=df['high'], low=df['low'], close=df['close'], 
                 increasing_fillcolor='#f85149', increasing_line_color='#f85149', 
@@ -332,7 +351,6 @@ if submitted:
                 line=dict(width=1), name='K线'
             ), row=1, col=1)
             
-            # 均线 (为了让图例简洁，均线不显示在图例里，或者保留统一的前缀)
             fig.add_trace(go.Scatter(x=df.index, y=df['ma5'], line=dict(color='#a371f7', width=1.2), name='MA5'), row=1, col=1)
             fig.add_trace(go.Scatter(x=df.index, y=df['ma10'], line=dict(color='#db61a2', width=1.2), name='MA10'), row=1, col=1)
             fig.add_trace(go.Scatter(x=df.index, y=df['ma20'], line=dict(color='#d29922', width=1.2), name='MA20'), row=1, col=1)
@@ -340,14 +358,12 @@ if submitted:
             fig.add_trace(go.Scatter(x=df.index, y=df['ma120'], line=dict(color='#7d8590', width=1.5), name='MA120'), row=1, col=1)
             fig.add_trace(go.Scatter(x=df.index, y=df['ma250'], line=dict(color='#e3b341', width=1.5), name='MA250'), row=1, col=1)
 
-            # 系统买卖点
             if trade_records:
                 buy_dates = [tr['buy_date'] for tr in trade_records]
                 buy_prices = [tr['buy_price'] * 0.97 for tr in trade_records] 
                 sell_dates = [tr['sell_date'] for tr in trade_records]
                 sell_prices = [tr['sell_price'] * 1.03 for tr in trade_records]
                 
-                # 强制在名字前面加空格，避免默认字母标记，showlegend=False 彻底移出图例区，保持清爽
                 fig.add_trace(go.Scatter(x=buy_dates, y=buy_prices, mode='markers+text',
                     marker=dict(symbol='triangle-up', size=10, color='#f85149', line=dict(width=1, color='white')),
                     text=[f"{tr['buy_price']:.2f}" for tr in trade_records],
@@ -360,7 +376,6 @@ if submitted:
                     text=sell_texts, textposition='top center', textfont=dict(color='#3fb950', size=10),
                     name='系统卖点', showlegend=False), row=1, col=1)
 
-            # 真实买卖点
             my_buy_dates, my_buy_prices, my_buy_texts = [], [], []
             my_sell_dates, my_sell_prices, my_sell_texts = [], [], []
             current_buy_price = None
@@ -388,7 +403,6 @@ if submitted:
                                     my_sell_texts.append(f"S {p:.2f}")
                         except: pass
             
-            # 清除图例里的文字标记，图本身自带文字了
             if my_buy_dates:
                 fig.add_trace(go.Scatter(x=my_buy_dates, y=my_buy_prices, mode='text', text=my_buy_texts,
                     textfont=dict(color='#f85149', size=14, weight='bold'), name='我的买入', showlegend=False), row=1, col=1)
@@ -396,12 +410,10 @@ if submitted:
                 fig.add_trace(go.Scatter(x=my_sell_dates, y=my_sell_prices, mode='text', text=my_sell_texts,
                     textfont=dict(color='#3fb950', size=14, weight='bold'), name='我的卖出', showlegend=False), row=1, col=1)
 
-            # 图2：成交量
             vol_colors = ['#f85149' if c >= o else '#3fb950' for c, o in zip(df['close'], df['open'])]
             fig.add_trace(go.Bar(x=df.index, y=df['volume'], marker_color=vol_colors, name='成交量', showlegend=False), row=2, col=1)
             fig.add_trace(go.Scatter(x=df.index, y=df['vol_ma20'], line=dict(color='#d29922', width=1), name='20日均量', showlegend=False), row=2, col=1)
 
-            # 图3：MACD
             macd_colors = ['#f85149' if v >= 0 else '#3fb950' for v in df['macd_hist']]
             fig.add_trace(go.Bar(x=df.index, y=df['macd_hist'], marker_color=macd_colors, name='MACD', showlegend=False), row=3, col=1)
             fig.add_trace(go.Scatter(x=df.index, y=df['dif'], line=dict(color='#d29922', width=1), name='DIF', showlegend=False), row=3, col=1)
@@ -413,15 +425,16 @@ if submitted:
             y_min = df['low'].min() * 0.85
             y_max = df['high'].max() * 1.15
 
+            chart_height = 1200 if is_fullscreen else 800
+
             fig.update_layout(
-                height=800,
+                height=chart_height,
                 xaxis_rangeslider_visible=False, 
                 template=plotly_template,
                 margin=dict(l=10, r=10, t=10, b=10),
                 paper_bgcolor='rgba(0,0,0,0)', 
                 plot_bgcolor='rgba(0,0,0,0)',
                 dragmode='pan',
-                # 把图例放到顶部
                 legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
             )
             
@@ -432,9 +445,8 @@ if submitted:
                 rangeslider_visible=False
             )
 
-            # 🌟 核心：修改 config 隐藏顶部的工具栏和截图按钮
             st.plotly_chart(fig, use_container_width=True, config={
-                'displayModeBar': False,  # 彻底隐藏灰色工具条
+                'displayModeBar': False,
                 'scrollZoom': True
             })
             st.markdown("</div>", unsafe_allow_html=True)
