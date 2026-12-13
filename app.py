@@ -186,10 +186,8 @@ with st.form("backtest_form"):
     with st.expander("🔍 展开查看【判定逻辑】与【入场参数调节】", expanded=True):
         strategy_mode = st.radio("🎯 当前策略模式", ["模式A：量价共振 (均线+量价+筹码)", "模式B：MACD 纯波段"], horizontal=True)
         
-        # 🌟 核心升级：三选一参数控制模式
         param_mode = st.radio("⚙️ 参数控制模式", ["手动调节", "锁定系统默认", "AI 智能寻优 (仅MACD)"], horizontal=True)
         
-        # 根据模式决定是否锁定输入框
         is_locked = (param_mode != "手动调节")
         ai_optimize = (param_mode == "AI 智能寻优 (仅MACD)")
         
@@ -213,7 +211,7 @@ with st.form("backtest_form"):
             macd_sell_mode = c2.selectbox("🔴 卖出触发条件", ["MACD死叉 (DIF下穿DEA)", "MACD红柱缩短"], disabled=is_locked)
             
             if ai_optimize:
-                st.info("🤖 AI 寻优已开启：系统将无视上方买卖条件，遍历 120 种组合，自动寻找最佳参数。")
+                st.info("🤖 AI 寻优已开启：系统将无视上方买卖条件，遍历 864 种组合（含最优防守均线），自动寻找最佳参数。")
             
             vol_ratio, ma_days, pct_filter, profit_threshold = DEFAULTS['vol_ratio'], DEFAULTS['ma_days'], DEFAULTS['pct_filter'], DEFAULTS['profit_threshold']
 
@@ -268,7 +266,10 @@ with st.form("backtest_form"):
                 • <b>止盈止损防守</b>：不管你MACD怎么选，跌破此处的硬止损/止盈线，系统都会强制平仓，防止大亏或利润飞走。<br>
                 <br>
                 <b>💡 模拟资金设置说明</b><br>
-                • <b>手数/费率</b>：填入你平时买卖的真实手数（1手=100股）。费率默认买入万2.5，卖出千1.25（含印花税），系统会根据你的真实成本计算净盈亏。
+                • <b>手数/费率</b>：填入你平时买卖的真实手数（1手=100股）。费率默认买入万2.5，卖出千1.25（含印花税），系统会根据你的真实成本计算净盈亏。<br>
+                <br>
+                <b>💡 AI寻优里的【防守均线】是什么？</b><br>
+                实战中死守5日线容易被主力“骗线”洗盘。AI 会自动测试 MA5~MA10 的所有组合，找出这只票最抗揍的防守线。一旦跌破，立刻清仓。
             </div>
             """, unsafe_allow_html=True)
 
@@ -304,12 +305,17 @@ if submitted:
         st.error("数据拉取失败，或该周期历史数据不足。")
         st.session_state['backtest_data'] = None
     else:
+        # 基础均线
         df['ma5'] = df['close'].rolling(5).mean()
         df['ma10'] = df['close'].rolling(10).mean()
         df['ma20'] = df['close'].rolling(20).mean()
         df[f'ma{ma_days}'] = df['close'].rolling(ma_days).mean()
         df['ma120'] = df['close'].rolling(120).mean()
         df['ma250'] = df['close'].rolling(250).mean()
+        
+        # 防守均线组（用于AI寻优）
+        for m in range(5, 11):
+            df[f'ma{m}'] = df['close'].rolling(m).mean()
         
         df['vol_ma20'] = df['volume'].rolling(20).mean()
         df['pct_3d'] = df['close'].pct_change(3) * 100
@@ -321,6 +327,9 @@ if submitted:
         df['dea'] = df['dif'].ewm(span=9, adjust=False).mean()
         df['macd_hist'] = (df['dif'] - df['dea']) * 2
 
+        best_ma_defend = None
+
+        # ================== AI 寻优（864种组合） ==================
         if strategy_mode == "模式B：MACD 纯波段" and ai_optimize:
             best_score = -9999999
             best_params = {}
@@ -328,50 +337,56 @@ if submitted:
             sell_modes = ["MACD死叉 (DIF下穿DEA)", "MACD红柱缩短"]
             sl_range = [-8.0, -7.0, -6.0, -5.0, -4.0, -3.0]
             tp_range = [10.0, 13.0, 16.0, 19.0, 22.0, 25.0]
+            ma_range = [5, 6, 7, 8, 9, 10]
             
             for b_mode in buy_modes:
                 for s_mode in sell_modes:
                     for sl in sl_range:
                         for tp in tp_range:
-                            in_pos = False
-                            ep, ed = 0, None
-                            temp_records = []
-                            
-                            for i in range(25, len(df)):
-                                row = df.iloc[i]
-                                prev_row = df.iloc[i-1]
-                                if not in_pos:
-                                    sig = False
-                                    if b_mode == "MACD金叉 (DIF上穿DEA)" and prev_row['dif'] <= prev_row['dea'] and row['dif'] > row['dea']: sig = True
-                                    if b_mode == "MACD绿柱缩短" and row['macd_hist'] < 0 and row['macd_hist'] > prev_row['macd_hist']: sig = True
-                                    if sig:
-                                        in_pos = True; ep = row['close']; ed = row.name
-                                else:
-                                    pct = (row['close'] - ep) / ep * 100
-                                    sig = False
-                                    if pct <= sl or pct >= tp: sig = True
-                                    if s_mode == "MACD死叉 (DIF下穿DEA)" and prev_row['dif'] >= prev_row['dea'] and row['dif'] < row['dea']: sig = True
-                                    if s_mode == "MACD红柱缩短" and row['macd_hist'] > 0 and row['macd_hist'] < prev_row['macd_hist']: sig = True
-                                    if row['close'] < row['ma5']: sig = True
-                                    
-                                    if sig:
-                                        in_pos = False
-                                        buy_cost = ep * trade_lots * 100 * (1 + buy_fee/100)
-                                        sell_rev = row['close'] * trade_lots * 100 * (1 - sell_fee/100)
-                                        temp_records.append({"profit_amt": sell_rev - buy_cost, "pct": pct})
-                            
-                            total_profit = sum(r['profit_amt'] for r in temp_records)
-                            if total_profit > best_score:
-                                best_score = total_profit
-                                best_params = {"buy": b_mode, "sell": s_mode, "sl": sl, "tp": tp}
+                            for ma_def in ma_range:
+                                in_pos = False
+                                ep, ed = 0, None
+                                temp_records = []
                                 
+                                for i in range(25, len(df)):
+                                    row = df.iloc[i]
+                                    prev_row = df.iloc[i-1]
+                                    if not in_pos:
+                                        sig = False
+                                        if b_mode == "MACD金叉 (DIF上穿DEA)" and prev_row['dif'] <= prev_row['dea'] and row['dif'] > row['dea']: sig = True
+                                        if b_mode == "MACD绿柱缩短" and row['macd_hist'] < 0 and row['macd_hist'] > prev_row['macd_hist']: sig = True
+                                        if sig:
+                                            in_pos = True; ep = row['close']; ed = row.name
+                                    else:
+                                        pct = (row['close'] - ep) / ep * 100
+                                        sig = False
+                                        if pct <= sl or pct >= tp: sig = True
+                                        if s_mode == "MACD死叉 (DIF下穿DEA)" and prev_row['dif'] >= prev_row['dea'] and row['dif'] < row['dea']: sig = True
+                                        if s_mode == "MACD红柱缩短" and row['macd_hist'] > 0 and row['macd_hist'] < prev_row['macd_hist']: sig = True
+                                        
+                                        # 动态防守均线判定
+                                        if row['close'] < row[f'ma{ma_def}']: sig = True
+                                        
+                                        if sig:
+                                            in_pos = False
+                                            buy_cost = ep * trade_lots * 100 * (1 + buy_fee/100)
+                                            sell_rev = row['close'] * trade_lots * 100 * (1 - sell_fee/100)
+                                            temp_records.append({"profit_amt": sell_rev - buy_cost, "pct": pct})
+                                
+                                total_profit = sum(r['profit_amt'] for r in temp_records)
+                                if total_profit > best_score:
+                                    best_score = total_profit
+                                    best_params = {"buy": b_mode, "sell": s_mode, "sl": sl, "tp": tp, "ma_defend": ma_def}
+                                    
             if best_params:
-                st.success(f"🎯 **AI寻优完成！** 已自动为你应用最佳参数：买入【{best_params['buy']}】 卖出【{best_params['sell']}】 止损【{best_params['sl']}%】 止盈【{best_params['tp']}%】 (预估总盈亏: {best_score:.2f}元)")
+                best_ma_defend = best_params['ma_defend']
+                st.success(f"🎯 **AI寻优完成！** 最优防守线为：**MA{best_ma_defend}**。买入【{best_params['buy']}】 卖出【{best_params['sell']}】 止损【{best_params['sl']}%】 止盈【{best_params['tp']}%】 (预估总盈亏: {best_score:.2f}元)")
                 macd_buy_mode = best_params['buy']
                 macd_sell_mode = best_params['sell']
                 macd_sl = best_params['sl']
                 macd_tp = best_params['tp']
 
+        # 正常回测
         current_close = df['close'].iloc[-1]
         current_ma20 = df['ma20'].iloc[-1]
         current_ma60 = df[f'ma{ma_days}'].iloc[-1]
@@ -436,8 +451,10 @@ if submitted:
                         if prev_row['dif'] >= prev_row['dea'] and row['dif'] < row['dea']: sell_signal = True
                     elif macd_sell_mode == "MACD红柱缩短":
                         if row['macd_hist'] > 0 and row['macd_hist'] < prev_row['macd_hist']: sell_signal = True
-                            
-                    if row['close'] < row['ma5']: sell_signal = True
+                    
+                    # 这里的防守线：如果是AI寻优，用最优防守线；否则默认用MA5
+                    check_ma = best_ma_defend if best_ma_defend else 5
+                    if row['close'] < row[f'ma{check_ma}']: sell_signal = True
                 
                 if sell_signal:
                     trades.append(pct_change)
@@ -458,7 +475,7 @@ if submitted:
             'phase': phase, 'tag_class': tag_class, 'color_code': color_code,
             'current_close': current_close, 'code_input': code_input, 'freq_label': freq_label, 'freq_code': freq_code,
             'trade_lots': trade_lots, 'buy_fee': buy_fee, 'sell_fee': sell_fee,
-            'strategy_mode': strategy_mode
+            'strategy_mode': strategy_mode, 'best_ma_defend': best_ma_defend
         }
 
 # ================= 页面渲染 =================
@@ -479,6 +496,7 @@ if st.session_state['backtest_data'] is not None:
     buy_fee = data['buy_fee'] / 100
     sell_fee = data['sell_fee'] / 100
     strategy_mode = data['strategy_mode']
+    best_ma_defend = data['best_ma_defend']
 
     if 'is_fullscreen' not in st.session_state:
         st.session_state['is_fullscreen'] = False
@@ -699,6 +717,14 @@ if st.session_state['backtest_data'] is not None:
         fig.add_trace(go.Scatter(x=df.index, y=df['ma20'], line=dict(color='#d29922', width=1.2), name='MA20'), row=1, col=1)
         fig.add_trace(go.Scatter(x=df.index, y=df['ma120'], line=dict(color='#7d8590', width=1.5), name='MA120'), row=1, col=1)
         fig.add_trace(go.Scatter(x=df.index, y=df['ma250'], line=dict(color='#e3b341', width=1.5), name='MA250'), row=1, col=1)
+        
+        # 🌟 展示 AI 选出的最优防守线
+        if best_ma_defend:
+            fig.add_trace(go.Scatter(
+                x=df.index, y=df[f'ma{best_ma_defend}'], 
+                line=dict(color='#00ffff', width=2.5, dash='dash'), # 青色虚线，加粗
+                name=f'最优防守线(MA{best_ma_defend})'
+            ), row=1, col=1)
 
         if trade_records:
             buy_dates = [tr['buy_date'] for tr in trade_records]
