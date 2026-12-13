@@ -11,9 +11,9 @@ st.set_page_config(page_title="量化复盘工作台", layout="wide")
 
 is_dark = st.sidebar.toggle("🌙 切换为暗黑模式", value=False)
 
-# 个人真实买卖点输入
+# 个人真实买卖点输入（支持 3 项或 4 项）
 st.sidebar.markdown("### 🎯 我的真实实战记录")
-st.sidebar.markdown("<span style='font-size:12px; color:gray;'>格式：日期,类型(买/卖),价格。换行输入多条。</span>", unsafe_allow_html=True)
+st.sidebar.markdown("<span style='font-size:12px; color:gray;'>格式：日期,买/卖,价格,手数(可选)。<br>如：2024-02-05,买,218.50,2</span>", unsafe_allow_html=True)
 my_trades_input = st.sidebar.text_area(
     "输入你的真实买卖点",
     value="2024-02-05,买,218.50\n2024-03-15,卖,245.00",
@@ -73,7 +73,6 @@ st.markdown(f"<style>{base_css}{theme_css}</style>", unsafe_allow_html=True)
 text_color = "white" if is_dark else "#24292f"
 st.markdown(f"<h2 style='color: {text_color}; margin-bottom: 20px;'>📊 量化复盘工作台</h2>", unsafe_allow_html=True)
 
-# ================= 核心改造：加入 Session State 记忆 =================
 if 'backtest_data' not in st.session_state:
     st.session_state['backtest_data'] = None
 
@@ -101,32 +100,20 @@ with st.form("backtest_form"):
         *   **维度5-振幅空间**：前期底部缩量横盘，当前已脱离底部区域。
         """)
         
-        st.markdown("**⚙️ 动态调节以下 4 个核心指标：**")
+        st.markdown("**⚙️ 动态调节核心指标与交易参数：**")
         c1, c2, c3, c4 = st.columns(4)
         vol_ratio = c1.number_input("放量突破阈值 (倍)", value=1.5, step=0.1)
         ma_days = c2.number_input("长期均线周期", value=60, step=10)
         pct_filter = c3.number_input("短期涨幅过滤 (近3日 %)", value=5.0, step=1.0)
         profit_threshold = c4.number_input("获利筹码阈值 (%)", value=80.0, step=5.0)
 
-        st.markdown("""
-        <div style='background-color: rgba(88, 166, 255, 0.1); padding: 10px; border-radius: 6px; font-size: 13px; color: #8b949e; margin-top: 10px;'>
-        <b>💡 参数调节实战指南：</b><br>
-        • <b>放量倍数</b>：调大过滤假突破，胜率高但易踏空；调小买点增多，但易遇骗线。<br>
-        • <b>长期均线</b>：调大做右侧稳健交易，买点晚但极安全；调小买点早，易买在半山腰。<br>
-        • <b>涨幅过滤</b>：调大专抓暴力拉升，买点强易追高；调小做温和潜伏，易买到慢牛。<br>
-        • <b>筹码获利</b>：调大要求上方绝对无套牢，极强但信号少；调小允许上方有阻力，买点多但抛压大。
-        </div>
-        """, unsafe_allow_html=True)
+        st.markdown("---")
+        c5, c6, c7 = st.columns(3)
+        trade_lots = c5.number_input("模拟买入手数 (1手=100股)", value=1, step=1)
+        buy_fee = c6.number_input("买入费率 (%)", value=0.025, step=0.005, format="%.3f")
+        sell_fee = c7.number_input("卖出费率 (%)", value=0.125, step=0.005, format="%.3f")
 
     with st.expander("📖 展开查看【回测总体说明】与【出场机制调节】"):
-        st.markdown("""
-        **📝 回测计算与买卖点定义说明：**
-        *   **⏱️ 数据样本**：统计近 4 年满足条件的历史信号。
-        *   **🕒 执行时机**：所有买卖均以当天 14:50 尾盘定型价格为基准。
-        *   **🟢 买入点**：当满足“判定参数”的当天尾盘买入。
-        *   **🔴 卖出点**：触发下方止盈止损条件卖出；若未触发，最长持有10个交易日后强制卖出。
-        *   **📊 胜率计算**：(盈利卖出次数) ÷ (总买入次数)。
-        """)
         st.markdown("**⚙️ 动态调节出场机制：**")
         e1, e2, e3 = st.columns(3)
         sl_mode = e1.radio("止损机制", ["固定比例止损", "移动止损 (回落5%)"])
@@ -257,7 +244,8 @@ if submitted:
         st.session_state['backtest_data'] = {
             'df': df, 'trade_records': trade_records, 'win_rate': win_rate, 'avg_ret': avg_ret,
             'phase': phase, 'tag_class': tag_class, 'color_code': color_code,
-            'current_close': current_close, 'code_input': code_input, 'freq_label': freq_label, 'freq_code': freq_code
+            'current_close': current_close, 'code_input': code_input, 'freq_label': freq_label, 'freq_code': freq_code,
+            'trade_lots': trade_lots, 'buy_fee': buy_fee, 'sell_fee': sell_fee
         }
 
 # ================= 页面渲染 =================
@@ -274,10 +262,48 @@ if st.session_state['backtest_data'] is not None:
     code_input = data['code_input']
     freq_label = data['freq_label']
     freq_code = data['freq_code']
+    trade_lots = data['trade_lots']
+    buy_fee = data['buy_fee'] / 100
+    sell_fee = data['sell_fee'] / 100
 
-    # 使用 session_state 控制全屏状态
     if 'is_fullscreen' not in st.session_state:
         st.session_state['is_fullscreen'] = False
+
+    # 解析用户真实输入 (支持手数)
+    my_real_trades = []
+    current_buy = None
+    if my_trades_input:
+        lines = my_trades_input.strip().split('\n')
+        for line in lines:
+            parts = line.split(',')
+            if len(parts) >= 3:
+                try:
+                    d = pd.to_datetime(parts[0].strip()).strftime('%Y-%m-%d')
+                    typ = parts[1].strip()
+                    p = float(parts[2].strip())
+                    lots = int(parts[3].strip()) if len(parts) >= 4 else 1  # 默认1手
+                    
+                    if typ in ['买', 'B', 'b']:
+                        current_buy = {'date': d, 'price': p, 'lots': lots}
+                    elif typ in ['卖', 'S', 's']:
+                        if current_buy:
+                            # 按买入时的股数计算，这里按买入时的 lots 计算
+                            buy_cost = current_buy['price'] * current_buy['lots'] * 100 * (1 + buy_fee)
+                            sell_revenue = p * current_buy['lots'] * 100 * (1 - sell_fee)
+                            profit_amt = sell_revenue - buy_cost
+                            pct = (sell_revenue - buy_cost) / buy_cost * 100
+                            
+                            my_real_trades.append({
+                                'buy_date': current_buy['date'], 'buy_price': current_buy['price'], 'lots': current_buy['lots'],
+                                'sell_date': d, 'sell_price': p, 'pct': pct, 'profit_amt': profit_amt
+                            })
+                            current_buy = None
+                        else:
+                            my_real_trades.append({
+                                'buy_date': '--', 'buy_price': 0, 'lots': lots,
+                                'sell_date': d, 'sell_price': p, 'pct': 0, 'profit_amt': 0
+                            })
+                except: pass
 
     # 布局控制
     if st.session_state['is_fullscreen']:
@@ -323,38 +349,73 @@ if st.session_state['backtest_data'] is not None:
             </div>
             """, unsafe_allow_html=True)
 
-            st.markdown("<div class='v-card'>", unsafe_allow_html=True)
-            st.markdown(f"<div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>我的历史实战复盘</div>", unsafe_allow_html=True)
-            if trade_records:
-                for tr in trade_records[-5:][::-1]: 
-                    pct = tr['pct']
-                    color = "#f85149" if pct > 0 else "#3fb950"
-                    st.markdown(f"""
-                    <div class='v-trade-card'>
-                        <div class='v-trade-b'>B (买)</div>
-                        <div class='text-main' style='font-size:12px;'>均价 {tr['buy_price']:.2f}</div>
-                        <div class='text-sub' style='font-size:12px;'>尾盘确认：{tr['buy_date'].strftime('%Y-%m-%d')}</div>
-                    </div>
-                    <div class='v-trade-card' style='margin-top:-4px;'>
-                        <div class='v-trade-s'>S (卖)</div>
-                        <div class='text-main' style='font-size:12px;'>均价 {tr['sell_price']:.2f}</div>
-                        <div style='color:{color}; font-size:12px;'>{tr['sell_date'].strftime('%Y-%m-%d')} ({pct:+.2f}%)</div>
-                    </div>
-                    """, unsafe_allow_html=True)
-            else:
-                st.info("所选参数下，历史未触发交易。")
-            st.markdown("</div>", unsafe_allow_html=True)
+            # 🌟 标签页切换复盘
+            tab1, tab2 = st.tabs(["🤖 系统历史信号复盘", "👤 我的真实实战记录"])
+            
+            with tab1:
+                if trade_records:
+                    for tr in trade_records[-5:][::-1]: 
+                        pct = tr['pct']
+                        color = "#f85149" if pct > 0 else "#3fb950"
+                        
+                        # 计算系统金额（扣除手续费）
+                        buy_cost = tr['buy_price'] * trade_lots * 100 * (1 + buy_fee)
+                        sell_revenue = tr['sell_price'] * trade_lots * 100 * (1 - sell_fee)
+                        profit_amt = sell_revenue - buy_cost
+                        
+                        st.markdown(f"""
+                        <div class='v-trade-card'>
+                            <div class='v-trade-b'>B (买)</div>
+                            <div class='text-main' style='font-size:12px;'>均价 {tr['buy_price']:.2f} | {trade_lots}手</div>
+                            <div class='text-sub' style='font-size:12px;'>尾盘确认：{tr['buy_date'].strftime('%Y-%m-%d')}</div>
+                        </div>
+                        <div class='v-trade-card' style='margin-top:-4px;'>
+                            <div class='v-trade-s'>S (卖)</div>
+                            <div class='text-main' style='font-size:12px;'>均价 {tr['sell_price']:.2f}</div>
+                            <div style='color:{color}; font-size:12px;'>{tr['sell_date'].strftime('%Y-%m-%d')} ({pct:+.2f}%) | 金额:{profit_amt:+.2f}元</div>
+                        </div>
+                        """, unsafe_allow_html=True)
+                else:
+                    st.info("所选参数下，系统未触发交易。")
+                    
+            with tab2:
+                if my_real_trades:
+                    for tr in my_real_trades[::-1]: 
+                        pct = tr['pct']
+                        color = "#f85149" if pct > 0 else "#3fb950"
+                        amt = tr['profit_amt']
+                        st.markdown(f"""
+                        <div class='v-trade-card'>
+                            <div class='v-trade-b'>B (买)</div>
+                            <div class='text-main' style='font-size:12px;'>均价 {tr['buy_price']:.2f} | {tr['lots']}手</div>
+                            <div class='text-sub' style='font-size:12px;'>日期：{tr['buy_date']}</div>
+                        </div>
+                        <div class='v-trade-card' style='margin-top:-4px;'>
+                            <div class='v-trade-s'>S (卖)</div>
+                            <div class='text-main' style='font-size:12px;'>均价 {tr['sell_price']:.2f}</div>
+                            <div style='color:{color}; font-size:12px;'>{tr['sell_date']} ({pct:+.2f}%) | 金额:{amt:+.2f}元</div>
+                        </div>
+                        """, unsafe_allow_html=True)
+                else:
+                    st.info("请在左侧边栏输入你的真实买卖记录。")
+
+            # 🌟 底部说明折叠面板
+            with st.expander("📖 复盘数据计算说明"):
+                st.markdown(f"""
+                * **模拟买入手数**：当前设定为 **{trade_lots} 手**（1手=100股）。
+                * **费率扣除**：买入费率按 **{buy_fee*100:.3f}%** 扣除，卖出费率（含印花税）按 **{sell_fee*100:.3f}%** 扣除。
+                * **金额计算**：系统会根据你的买入价、卖出价、手数以及双边费率，自动算出**实际到手的盈亏金额**。
+                * **真实复盘输入**：你在左侧输入时，如果不写手数，系统默认按 1 手计算；如果在最后加个数字（如 `,5`），就按 5 手计算。
+                """)
 
     with col_right:
-        # 🌟 将全屏开关移到右侧标题上方
+        # 全屏开关
         st.toggle("⛶ 开启 / 关闭 K线全屏展示", key="is_fullscreen")
         
         st.markdown("<div class='v-card'>", unsafe_allow_html=True)
         
-        # 标题与图例说明合并区
         st.markdown(f"<div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>{freq_label}展示 (前复权)</div>", unsafe_allow_html=True)
         
-        # 符号说明：直接平铺在图表上方
         st.markdown("""
         <div style='background-color: rgba(88, 166, 255, 0.1); padding: 8px; border-radius: 6px; font-size: 13px; color: #8b949e; margin-bottom: 10px;'>
             <b>💡 符号说明：</b> 
@@ -383,50 +444,38 @@ if st.session_state['backtest_data'] is not None:
         fig.add_trace(go.Scatter(x=df.index, y=df['ma120'], line=dict(color='#7d8590', width=1.5), name='MA120'), row=1, col=1)
         fig.add_trace(go.Scatter(x=df.index, y=df['ma250'], line=dict(color='#e3b341', width=1.5), name='MA250'), row=1, col=1)
 
+        # 系统买卖点（三角）
         if trade_records:
             buy_dates = [tr['buy_date'] for tr in trade_records]
             buy_prices = [tr['buy_price'] * 0.97 for tr in trade_records] 
             sell_dates = [tr['sell_date'] for tr in trade_records]
             sell_prices = [tr['sell_price'] * 1.03 for tr in trade_records]
             
-            fig.add_trace(go.Scatter(x=buy_dates, y=buy_prices, mode='markers+text',
+            fig.add_trace(go.Scatter(x=buy_dates, y=buy_prices, mode='markers',
                 marker=dict(symbol='triangle-up', size=10, color='#f85149', line=dict(width=1, color='white')),
-                text=[f"{tr['buy_price']:.2f}" for tr in trade_records],
-                textposition='bottom center', textfont=dict(color='#f85149', size=10),
+                text=[f"{tr['buy_price']:.2f}" for tr in trade_records], textposition='bottom center', textfont=dict(color='#f85149', size=10),
                 name='系统买点', showlegend=False), row=1, col=1)
             
-            sell_texts = [f"{tr['sell_price']:.2f} ({tr['pct']:+.1f}%)" for tr in trade_records]
-            fig.add_trace(go.Scatter(x=sell_dates, y=sell_prices, mode='markers+text',
+            fig.add_trace(go.Scatter(x=sell_dates, y=sell_prices, mode='markers',
                 marker=dict(symbol='triangle-down', size=10, color='#3fb950', line=dict(width=1, color='white')),
-                text=sell_texts, textposition='top center', textfont=dict(color='#3fb950', size=10),
+                text=[f"{tr['pct']:+.1f}%" for tr in trade_records], textposition='top center', textfont=dict(color='#3fb950', size=10),
                 name='系统卖点', showlegend=False), row=1, col=1)
 
+        # 真实买卖点（B/S文字 + 金额）
         my_buy_dates, my_buy_prices, my_buy_texts = [], [], []
         my_sell_dates, my_sell_prices, my_sell_texts = [], [], []
-        current_buy_price = None
         
-        if my_trades_input:
-            lines = my_trades_input.strip().split('\n')
-            for line in lines:
-                parts = line.split(',')
-                if len(parts) == 3:
-                    try:
-                        d = pd.to_datetime(parts[0].strip())
-                        typ = parts[1].strip()
-                        p = float(parts[2].strip())
-                        if typ in ['买', 'B', 'b']:
-                            current_buy_price = p
-                            my_buy_dates.append(d); my_buy_prices.append(p * 0.94) 
-                            my_buy_texts.append(f"B {p:.2f}")
-                        elif typ in ['卖', 'S', 's']:
-                            my_sell_dates.append(d); my_sell_prices.append(p * 1.06) 
-                            if current_buy_price:
-                                pct = (p - current_buy_price) / current_buy_price * 100
-                                my_sell_texts.append(f"S {p:.2f} ({pct:+.1f}%)")
-                                current_buy_price = None 
-                            else:
-                                my_sell_texts.append(f"S {p:.2f}")
-                    except: pass
+        if my_real_trades:
+            for tr in my_real_trades:
+                if tr['buy_date'] != '--':
+                    my_buy_dates.append(pd.to_datetime(tr['buy_date']))
+                    my_buy_prices.append(tr['buy_price'] * 0.94) 
+                    my_buy_texts.append(f"B {tr['buy_price']:.2f}")
+                    
+                if tr['sell_date']:
+                    my_sell_dates.append(pd.to_datetime(tr['sell_date']))
+                    my_sell_prices.append(tr['sell_price'] * 1.06) 
+                    my_sell_texts.append(f"S {tr['sell_price']:.2f} ({tr['pct']:+.1f}%)")
         
         if my_buy_dates:
             fig.add_trace(go.Scatter(x=my_buy_dates, y=my_buy_prices, mode='text', text=my_buy_texts,
