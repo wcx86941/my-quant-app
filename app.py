@@ -11,7 +11,7 @@ st.set_page_config(page_title="量化复盘工作台", layout="wide")
 
 is_dark = st.sidebar.toggle("🌙 切换为暗黑模式", value=False)
 
-# 🌟 将侧边栏输入框放入 Form 中，增加保存按钮
+# 侧边栏输入框 + 保存按钮
 st.sidebar.markdown("### 🎯 我的真实实战记录")
 st.sidebar.markdown("<span style='font-size:12px; color:gray;'>格式：日期,买/卖,价格,手数(可选)。<br>如：2024-02-05,买,218.50,2</span>", unsafe_allow_html=True)
 
@@ -22,12 +22,10 @@ with st.sidebar.form("my_trades_form"):
         placeholder="请在左侧输入你的真实买卖记录...",
         height=200
     )
-    # 增加一个显式的保存按钮
     submit_trades = st.form_submit_button("💾 保存个人记录并刷新", use_container_width=True)
     if submit_trades:
         st.session_state['my_trades_text'] = my_trades_input
 
-# 如果之前保存过，直接使用 session_state 中的文本
 final_trades_text = st.session_state.get('my_trades_text', "")
 
 # 纯 CSS 规则
@@ -44,7 +42,6 @@ base_css = """
     .v-trade-b { color: #f85149; font-weight: bold; width: 60px; }
     .v-trade-s { color: #3fb950; font-weight: bold; width: 60px; }
     
-    /* 汇总卡片专用样式 */
     .summary-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
     .summary-item { background-color: #0d1117; padding: 8px; border-radius: 6px; border: 1px solid #30363d; text-align: center; }
     .summary-label { font-size: 12px; color: #8b949e; }
@@ -295,7 +292,8 @@ if st.session_state['backtest_data'] is not None:
             parts = line.split(',')
             if len(parts) >= 3:
                 try:
-                    d = pd.to_datetime(parts[0].strip()).strftime('%Y-%m-%d')
+                    d_str = parts[0].strip()
+                    d = pd.to_datetime(d_str).strftime('%Y-%m-%d')
                     typ = parts[1].strip()
                     p = float(parts[2].strip())
                     lots = int(parts[3].strip()) if len(parts) >= 4 else 1 
@@ -491,7 +489,7 @@ if st.session_state['backtest_data'] is not None:
             <span style='color:#f85149; font-weight:bold;'>红字 B</span> = 我的真实买入 | 
             <span style='color:#3fb950; font-weight:bold;'>绿字 S</span> = 我的真实卖出 | 
             <span style='color:#f85149;'>▲ 向上红三角</span> = 系统回测买点 | 
-            <span style='color:#3fb950;'>▼ 向下绿三角</span> = 系统回测卖点
+            <span style='color:#3fb950;'>▼ 向下绿三角</span> = 系统回测卖点（悬停/点击可见详情）
         </div>
         """, unsafe_allow_html=True)
 
@@ -513,43 +511,87 @@ if st.session_state['backtest_data'] is not None:
         fig.add_trace(go.Scatter(x=df.index, y=df['ma120'], line=dict(color='#7d8590', width=1.5), name='MA120'), row=1, col=1)
         fig.add_trace(go.Scatter(x=df.index, y=df['ma250'], line=dict(color='#e3b341', width=1.5), name='MA250'), row=1, col=1)
 
+        # ================== 系统买卖点 ==================
         if trade_records:
             buy_dates = [tr['buy_date'] for tr in trade_records]
-            buy_prices = [tr['buy_price'] * 0.97 for tr in trade_records] 
+            buy_y = []
+            buy_hover = []
+            for tr in trade_records:
+                if tr['buy_date'] in df.index:
+                    buy_y.append(df.loc[tr['buy_date'], 'low'] * 0.985)
+                else:
+                    buy_y.append(tr['buy_price'] * 0.98)
+                buy_hover.append(f"<b>系统买入</b><br>日期: {tr['buy_date'].strftime('%Y-%m-%d')}<br>价格: {tr['buy_price']:.2f}")
+                
             sell_dates = [tr['sell_date'] for tr in trade_records]
-            sell_prices = [tr['sell_price'] * 1.03 for tr in trade_records]
+            sell_y = []
+            sell_hover = []
+            for tr in trade_records:
+                if tr['sell_date'] in df.index:
+                    sell_y.append(df.loc[tr['sell_date'], 'high'] * 1.015)
+                else:
+                    sell_y.append(tr['sell_price'] * 1.02)
+                
+                # 系统悬浮窗里的红绿配色
+                pct_col = '#f85149' if tr['pct'] > 0 else '#3fb950'
+                amt_col = '#f85149' if tr['profit_amt'] > 0 else '#3fb950'
+                sell_hover.append(f"<b>系统卖出</b><br>日期: {tr['sell_date'].strftime('%Y-%m-%d')}<br>价格: {tr['sell_price']:.2f}<br>盈亏比例: <span style='color:{pct_col};'>{tr['pct']:+.2f}%</span><br>盈亏金额: <span style='color:{amt_col};'>{tr['profit_amt']:+.2f}元</span>")
             
-            fig.add_trace(go.Scatter(x=buy_dates, y=buy_prices, mode='markers',
+            fig.add_trace(go.Scatter(x=buy_dates, y=buy_y, mode='markers',
                 marker=dict(symbol='triangle-up', size=10, color='#f85149', line=dict(width=1, color='white')),
-                text=[f"{tr['buy_price']:.2f}" for tr in trade_records], textposition='bottom center', textfont=dict(color='#f85149', size=10),
+                hovertext=buy_hover, hoverinfo='text',
                 name='系统买点', showlegend=False), row=1, col=1)
             
-            fig.add_trace(go.Scatter(x=sell_dates, y=sell_prices, mode='markers',
+            fig.add_trace(go.Scatter(x=sell_dates, y=sell_y, mode='markers',
                 marker=dict(symbol='triangle-down', size=10, color='#3fb950', line=dict(width=1, color='white')),
-                text=[f"{tr['pct']:+.1f}%" for tr in trade_records], textposition='top center', textfont=dict(color='#3fb950', size=10),
+                hovertext=sell_hover, hoverinfo='text',
                 name='系统卖点', showlegend=False), row=1, col=1)
 
-        my_buy_dates, my_buy_prices, my_buy_texts = [], [], []
-        my_sell_dates, my_sell_prices, my_sell_texts = [], [], []
+        # ================== 真实买卖点 ==================
+        my_buy_dates, my_buy_y, my_buy_hover = [], [], []
+        my_sell_dates, my_sell_y, my_sell_hover = [], [], []
         
         if my_real_trades:
             for tr in my_real_trades:
                 if tr['buy_date'] != '--':
-                    my_buy_dates.append(pd.to_datetime(tr['buy_date']))
-                    my_buy_prices.append(tr['buy_price'] * 0.94) 
-                    my_buy_texts.append(f"B {tr['buy_price']:.2f}")
+                    bd = pd.to_datetime(tr['buy_date'])
+                    my_buy_dates.append(bd)
+                    if bd in df.index:
+                        my_buy_y.append(df.loc[bd, 'low'] * 0.995)
+                    else:
+                        my_buy_y.append(tr['buy_price'] * 0.98)
+                    my_buy_hover.append(f"<b>我的真实买入</b><br>日期: {tr['buy_date']}<br>价格: {tr['buy_price']:.2f}<br>手数: {tr['lots']}手")
                     
                 if tr['sell_date']:
-                    my_sell_dates.append(pd.to_datetime(tr['sell_date']))
-                    my_sell_prices.append(tr['sell_price'] * 1.06) 
-                    my_sell_texts.append(f"S {tr['sell_price']:.2f} ({tr['pct']:+.1f}%)")
+                    sd = pd.to_datetime(tr['sell_date'])
+                    my_sell_dates.append(sd)
+                    if sd in df.index:
+                        my_sell_y.append(df.loc[sd, 'high'] * 1.005)
+                    else:
+                        my_sell_y.append(tr['sell_price'] * 1.02)
+                    
+                    # 真实悬浮窗里的红绿配色
+                    pct_col = '#f85149' if tr['pct'] > 0 else '#3fb950'
+                    amt_col = '#f85149' if tr['profit_amt'] > 0 else '#3fb950'
+                    my_sell_hover.append(f"<b>我的真实卖出</b><br>日期: {tr['sell_date']}<br>价格: {tr['sell_price']:.2f}<br>盈亏比例: <span style='color:{pct_col};'>{tr['pct']:+.2f}%</span><br>盈亏金额: <span style='color:{amt_col};'>{tr['profit_amt']:+.2f}元</span>")
         
         if my_buy_dates:
-            fig.add_trace(go.Scatter(x=my_buy_dates, y=my_buy_prices, mode='text', text=my_buy_texts,
-                textfont=dict(color='#f85149', size=14, weight='bold'), name='我的买入', showlegend=False), row=1, col=1)
+            fig.add_trace(go.Scatter(
+                x=my_buy_dates, y=my_buy_y, mode='markers+text',
+                marker=dict(symbol='circle', size=8, color='#f85149'),
+                text=['B'] * len(my_buy_dates), textposition='bottom center',
+                textfont=dict(color='#f85149', size=14, weight='bold'),
+                hovertext=my_buy_hover, hoverinfo='text',
+                name='我的买入', showlegend=False), row=1, col=1)
+            
         if my_sell_dates:
-            fig.add_trace(go.Scatter(x=my_sell_dates, y=my_sell_prices, mode='text', text=my_sell_texts,
-                textfont=dict(color='#3fb950', size=14, weight='bold'), name='我的卖出', showlegend=False), row=1, col=1)
+            fig.add_trace(go.Scatter(
+                x=my_sell_dates, y=my_sell_y, mode='markers+text',
+                marker=dict(symbol='circle', size=8, color='#3fb950'),
+                text=['S'] * len(my_sell_dates), textposition='top center',
+                textfont=dict(color='#3fb950', size=14, weight='bold'),
+                hovertext=my_sell_hover, hoverinfo='text',
+                name='我的卖出', showlegend=False), row=1, col=1)
 
         vol_colors = ['#f85149' if c >= o else '#3fb950' for c, o in zip(df['close'], df['open'])]
         fig.add_trace(go.Bar(x=df.index, y=df['volume'], marker_color=vol_colors, name='成交量', showlegend=False), row=2, col=1)
@@ -576,6 +618,7 @@ if st.session_state['backtest_data'] is not None:
             paper_bgcolor='rgba(0,0,0,0)', 
             plot_bgcolor='rgba(0,0,0,0)',
             dragmode='pan',
+            hovermode='closest', 
             legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
         )
         
