@@ -8,12 +8,11 @@ from datetime import datetime
 # --- 页面基础设置 ---
 st.set_page_config(page_title="量化复盘工作台", layout="wide")
 
-# 🌟 核心修改点：把 value=True 改成了 value=False，默认就是日间模式(黑白)
+# 🌟 默认关闭暗黑模式（白天用清晰）
 is_dark = st.sidebar.toggle("🌙 切换为暗黑模式", value=False)
 
-# 基础CSS
+# 只写纯 CSS 规则，不要在这里写 <style> 标签
 base_css = """
-<style>
     .v-card { border-radius: 10px; padding: 16px; margin-bottom: 16px; }
     .v-card-blue { border: 2px solid #58a6ff; }
     .v-tag-red { background-color: #da3633; color: white; padding: 4px 12px; border-radius: 15px; font-weight: bold; font-size: 14px; }
@@ -25,32 +24,10 @@ base_css = """
     .v-trade-card { display: flex; justify-content: space-between; align-items: center; padding: 10px; border-radius: 6px; margin-bottom: 8px; }
     .v-trade-b { color: #f85149; font-weight: bold; width: 60px; }
     .v-trade-s { color: #3fb950; font-weight: bold; width: 60px; }
-</style>
 """
 
-# 日间模式 (默认：白底黑字，对比度高，阳光下清晰)
-if not is_dark:
+if is_dark:
     theme_css = """
-    <style>
-        .stApp { background-color: #ffffff; color: #24292f; }
-        [data-testid="stSidebar"] { background-color: #f6f8fa; border-right: 1px solid #d0d7de; }
-        .v-card { background-color: #f6f8fa; border: 1px solid #d0d7de; }
-        .v-strategy { background-color: #ffffff; border: 1px solid #d0d7de; padding: 12px; border-radius: 8px; margin-top: 12px; }
-        .v-strategy-title { color: #57606a; }
-        .v-strategy-text { color: #9a6700; }
-        .v-table-header { color: #57606a; border-bottom-color: #d0d7de; }
-        .v-row-highlight { background-color: rgba(56, 139, 253, 0.1); font-weight: bold; color: #0969da; }
-        .v-row-normal { border-bottom: 1px solid #d0d7de; color: #57606a; }
-        .v-trade-card { background-color: #ffffff; border: 1px solid #d0d7de; }
-        .text-main { color: #24292f; }
-        .text-sub { color: #57606a; }
-    </style>
-    """
-    plotly_template = "plotly_white"
-# 暗黑模式 (夜间：黑底白字，护眼)
-else:
-    theme_css = """
-    <style>
         .stApp { background-color: #0d1117; color: #c9d1d9; }
         [data-testid="stSidebar"] { background-color: #161b22; border-right: 1px solid #30363d; }
         .v-card { background-color: #161b22; border: 1px solid #30363d; }
@@ -63,14 +40,30 @@ else:
         .v-trade-card { background-color: #0d1117; }
         .text-main { color: white; }
         .text-sub { color: #8b949e; }
-    </style>
     """
     plotly_template = "plotly_dark"
+else:
+    theme_css = """
+        .stApp { background-color: #ffffff; color: #24292f; }
+        [data-testid="stSidebar"] { background-color: #f6f8fa; border-right: 1px solid #d0d7de; }
+        .v-card { background-color: #f6f8fa; border: 1px solid #d0d7de; }
+        .v-strategy { background-color: #ffffff; border: 1px solid #d0d7de; padding: 12px; border-radius: 8px; margin-top: 12px; }
+        .v-strategy-title { color: #57606a; }
+        .v-strategy-text { color: #9a6700; }
+        .v-table-header { color: #57606a; border-bottom-color: #d0d7de; }
+        .v-row-highlight { background-color: rgba(56, 139, 253, 0.1); font-weight: bold; color: #0969da; }
+        .v-row-normal { border-bottom: 1px solid #d0d7de; color: #57606a; }
+        .v-trade-card { background-color: #ffffff; border: 1px solid #d0d7de; }
+        .text-main { color: #24292f; }
+        .text-sub { color: #57606a; }
+    """
+    plotly_template = "plotly_white"
 
-st.markdown(base_css + theme_css, unsafe_allow_html=True)
+# 🌟 统一封装进一个 st.markdown 中，彻底解决代码裸露的问题
+st.markdown(f"<style>{base_css}{theme_css}</style>", unsafe_allow_html=True)
+
 text_color = "white" if is_dark else "#24292f"
-
-st.markdown(f"<h2 style='color: {text_color};'>📊 量化复盘工作台</h2>", unsafe_allow_html=True)
+st.markdown(f"<h2 style='color: {text_color}; margin-bottom: 20px;'>📊 量化复盘工作台</h2>", unsafe_allow_html=True)
 
 # --- 顶部查询与表单区 ---
 with st.form("backtest_form"):
