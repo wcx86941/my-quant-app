@@ -185,28 +185,35 @@ with st.form("backtest_form"):
     # ================= 面板1：入场逻辑与参数 =================
     with st.expander("🔍 展开查看【判定逻辑】与【入场参数调节】", expanded=True):
         strategy_mode = st.radio("🎯 当前策略模式", ["模式A：量价共振 (均线+量价+筹码)", "模式B：MACD 纯波段"], horizontal=True)
-        st.markdown("---")
         
-        use_default = st.toggle("🔘 使用系统默认参数 (开启后将锁定输入框)", value=False)
+        # 🌟 核心升级：三选一参数控制模式
+        param_mode = st.radio("⚙️ 参数控制模式", ["手动调节", "锁定系统默认", "AI 智能寻优 (仅MACD)"], horizontal=True)
+        
+        # 根据模式决定是否锁定输入框
+        is_locked = (param_mode != "手动调节")
+        ai_optimize = (param_mode == "AI 智能寻优 (仅MACD)")
+        
+        if ai_optimize and strategy_mode == "模式A：量价共振 (均线+量价+筹码)":
+            st.warning("⚠️ 提示：AI 寻优目前仅支持【模式B：MACD 纯波段】，请切换模式后再试。")
+            ai_optimize = False
+        
+        st.markdown("---")
         
         if strategy_mode == "模式A：量价共振 (均线+量价+筹码)":
             c1, c2, c3, c4 = st.columns(4)
-            vol_ratio = c1.number_input("放量突破阈值 (倍)", value=DEFAULTS['vol_ratio'], step=0.1, disabled=use_default)
-            ma_days = c2.number_input("长期均线周期", value=DEFAULTS['ma_days'], step=10, disabled=use_default)
-            pct_filter = c3.number_input("短期涨幅过滤 (近3日 %)", value=DEFAULTS['pct_filter'], step=1.0, disabled=use_default)
-            profit_threshold = c4.number_input("获利筹码阈值 (%)", value=DEFAULTS['profit_threshold'], step=5.0, disabled=use_default)
+            vol_ratio = c1.number_input("放量突破阈值 (倍)", value=DEFAULTS['vol_ratio'], step=0.1, disabled=is_locked)
+            ma_days = c2.number_input("长期均线周期", value=DEFAULTS['ma_days'], step=10, disabled=is_locked)
+            pct_filter = c3.number_input("短期涨幅过滤 (近3日 %)", value=DEFAULTS['pct_filter'], step=1.0, disabled=is_locked)
+            profit_threshold = c4.number_input("获利筹码阈值 (%)", value=DEFAULTS['profit_threshold'], step=5.0, disabled=is_locked)
             
             macd_buy_mode, macd_sell_mode = "", ""
-            ai_optimize = False
         else:
             c1, c2 = st.columns(2)
-            macd_buy_mode = c1.selectbox("🟢 买入触发条件", ["MACD金叉 (DIF上穿DEA)", "MACD绿柱缩短"], disabled=use_default)
-            macd_sell_mode = c2.selectbox("🔴 卖出触发条件", ["MACD死叉 (DIF下穿DEA)", "MACD红柱缩短"], disabled=use_default)
+            macd_buy_mode = c1.selectbox("🟢 买入触发条件", ["MACD金叉 (DIF上穿DEA)", "MACD绿柱缩短"], disabled=is_locked)
+            macd_sell_mode = c2.selectbox("🔴 卖出触发条件", ["MACD死叉 (DIF下穿DEA)", "MACD红柱缩短"], disabled=is_locked)
             
-            st.markdown("---")
-            ai_optimize = st.toggle("🚀 开启 AI 参数寻优 (寻找过去4年最佳止损止盈组合)", value=False)
             if ai_optimize:
-                st.info("开启后，系统将遍历 120 种组合，自动寻找净盈亏最高的参数，并在图表下方展示。")
+                st.info("🤖 AI 寻优已开启：系统将无视上方买卖条件，遍历 120 种组合，自动寻找最佳参数。")
             
             vol_ratio, ma_days, pct_filter, profit_threshold = DEFAULTS['vol_ratio'], DEFAULTS['ma_days'], DEFAULTS['pct_filter'], DEFAULTS['profit_threshold']
 
@@ -214,25 +221,25 @@ with st.form("backtest_form"):
     with st.expander("⚙️ 展开查看【出场机制】与【模拟资金设置】"):
         if strategy_mode == "模式A：量价共振 (均线+量价+筹码)":
             e1, e2, e3 = st.columns(3)
-            sl_mode = e1.radio("止损机制", ["固定比例止损", "移动止损 (回落5%)"])
-            stop_loss = e1.number_input("固定止损比例 (%)", value=DEFAULTS['sl_val'], step=1.0, disabled=(sl_mode!="固定比例止损"))
+            sl_mode = e1.radio("止损机制", ["固定比例止损", "移动止损 (回落5%)"], disabled=is_locked)
+            stop_loss = e1.number_input("固定止损比例 (%)", value=DEFAULTS['sl_val'], step=1.0, disabled=(is_locked or sl_mode!="固定比例止损"))
             
-            tp_mode = e2.radio("止盈机制", ["固定比例止盈", "移动止盈 (回落3%)"])
-            take_profit = e2.number_input("固定止盈比例 (%)", value=DEFAULTS['tp_val'], step=1.0, disabled=(tp_mode!="固定比例止盈"))
+            tp_mode = e2.radio("止盈机制", ["固定比例止盈", "移动止盈 (回落3%)"], disabled=is_locked)
+            take_profit = e2.number_input("固定止盈比例 (%)", value=DEFAULTS['tp_val'], step=1.0, disabled=(is_locked or tp_mode!="固定比例止盈"))
             
-            hold_days = e3.number_input("最长持有天数", value=DEFAULTS['hold_days'], step=1)
+            hold_days = e3.number_input("最长持有天数", value=DEFAULTS['hold_days'], step=1, disabled=is_locked)
             macd_sl, macd_tp = DEFAULTS['macd_sl'], DEFAULTS['macd_tp']
         else:
             e1, e2 = st.columns(2)
-            macd_sl = e1.number_input("强制止损 (累计 %)", value=DEFAULTS['macd_sl'], step=1.0, disabled=use_default)
-            macd_tp = e2.number_input("强制止盈 (累计 %)", value=DEFAULTS['macd_tp'], step=1.0, disabled=use_default)
+            macd_sl = e1.number_input("强制止损 (累计 %)", value=DEFAULTS['macd_sl'], step=1.0, disabled=is_locked)
+            macd_tp = e2.number_input("强制止盈 (累计 %)", value=DEFAULTS['macd_tp'], step=1.0, disabled=is_locked)
             sl_mode, stop_loss, tp_mode, take_profit, hold_days = "", 0, "", 0, 0
 
         st.markdown("---")
         c5, c6, c7 = st.columns(3)
-        trade_lots = c5.number_input("模拟买入手数 (1手=100股)", value=DEFAULTS['trade_lots'], step=1, disabled=use_default)
-        buy_fee = c6.number_input("买入费率 (%)", value=DEFAULTS['buy_fee'], step=0.005, format="%.3f", disabled=use_default)
-        sell_fee = c7.number_input("卖出费率 (%)", value=DEFAULTS['sell_fee'], step=0.005, format="%.3f", disabled=use_default)
+        trade_lots = c5.number_input("模拟买入手数 (1手=100股)", value=DEFAULTS['trade_lots'], step=1, disabled=is_locked)
+        buy_fee = c6.number_input("买入费率 (%)", value=DEFAULTS['buy_fee'], step=0.005, format="%.3f", disabled=is_locked)
+        sell_fee = c7.number_input("卖出费率 (%)", value=DEFAULTS['sell_fee'], step=0.005, format="%.3f", disabled=is_locked)
 
     # ================= 面板3：策略说明书 =================
     with st.expander("📖 展开查看【策略参数大白话说明书】"):
