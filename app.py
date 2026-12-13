@@ -26,7 +26,6 @@ def save_file(filename, text):
     with open(filename, "w", encoding="utf-8") as f:
         f.write(text.strip())
 
-# 初始化 Session State
 if 'my_trades_text' not in st.session_state:
     st.session_state['my_trades_text'] = load_file(TRADES_FILE)
 if 'watchlist' not in st.session_state:
@@ -34,7 +33,6 @@ if 'watchlist' not in st.session_state:
     st.session_state['watchlist'] = [c.strip() for c in wl_str.split(',') if c.strip()]
 
 # ================= 侧边栏 =================
-# 1. 自选股管理面板
 with st.sidebar.expander("⚙️ 管理我的自选股"):
     if st.session_state['watchlist']:
         stocks_to_remove = []
@@ -49,7 +47,6 @@ with st.sidebar.expander("⚙️ 管理我的自选股"):
     else:
         st.write("当前暂无自选股。")
 
-# 2. 真实实战记录
 st.sidebar.markdown("### 🎯 我的真实实战记录")
 st.sidebar.markdown("<span style='font-size:12px; color:gray;'>格式：日期,股票代码,买/卖,价格,手数(可选)。<br>如：2026-11-05,300666,买,196.86,2</span>", unsafe_allow_html=True)
 
@@ -87,6 +84,10 @@ base_css = """
     .summary-item { background-color: #0d1117; padding: 8px; border-radius: 6px; border: 1px solid #30363d; text-align: center; }
     .summary-label { font-size: 12px; color: #8b949e; }
     .summary-value { font-size: 15px; font-weight: bold; margin-top: 4px; }
+
+    /* 参数说明专用样式 */
+    .param-desc { background-color: rgba(88, 166, 255, 0.1); padding: 10px; border-radius: 6px; font-size: 13px; color: #8b949e; margin-bottom: 15px; border-left: 3px solid #58a6ff; }
+    .param-desc b { color: #c9d1d9; }
 """
 
 if is_dark:
@@ -121,6 +122,7 @@ else:
         .text-main { color: #24292f; }
         .text-sub { color: #57606a; }
         .summary-item { background-color: #ffffff; border: 1px solid #d0d7de; }
+        .param-desc { color: #57606a; }
     """
     plotly_template = "plotly_white"
 
@@ -133,7 +135,6 @@ if 'backtest_data' not in st.session_state:
 
 # --- 顶部查询与表单区 ---
 with st.form("backtest_form"):
-    # 第一行：代码输入、下拉菜单、周期、自选按钮
     col1, col2, col3, col4 = st.columns([1, 1, 1, 1])
     
     with col1:
@@ -145,7 +146,6 @@ with st.form("backtest_form"):
             bs_code = code_input
     
     with col2:
-        # 自选股下拉菜单 (如果不为空则展示)
         watchlist = st.session_state['watchlist']
         if watchlist:
             selected_wl = st.selectbox("⭐ 快速切换自选股", ["-- 选择 --"] + watchlist)
@@ -153,7 +153,7 @@ with st.form("backtest_form"):
                 st.session_state['current_code'] = selected_wl
                 st.rerun()
         else:
-            st.write("") # 占位
+            st.write("")
     
     with col3:
         freq_label = st.selectbox("K线周期", ["日K线", "周K线", "月K线"])
@@ -162,7 +162,6 @@ with st.form("backtest_form"):
     
     with col4:
         st.write("<div style='margin-top: 28px;'></div>", unsafe_allow_html=True)
-        # 加入自选逻辑
         clean_code = code_input[-6:] if len(code_input) >= 6 else code_input
         if clean_code in watchlist:
             if st.form_submit_button("🗑️ 移出自选"):
@@ -173,39 +172,97 @@ with st.form("backtest_form"):
             if st.form_submit_button("⭐ 加入自选"):
                 if clean_code:
                     watchlist.insert(0, clean_code)
-                    st.session_state['watchlist'] = watchlist[:10] # 最多保留10只
+                    st.session_state['watchlist'] = watchlist[:10] 
                     save_file(WATCHLIST_FILE, ",".join(st.session_state['watchlist']))
                     st.rerun()
 
-    # 折叠面板与参数
-    with st.expander("🔍 展开查看【判定逻辑】与【核心参数调节】"):
-        st.markdown("**⚙️ 动态调节核心指标与交易参数：**")
-        c1, c2, c3, c4 = st.columns(4)
-        vol_ratio = c1.number_input("放量突破阈值 (倍)", value=1.5, step=0.1)
-        ma_days = c2.number_input("长期均线周期", value=60, step=10)
-        pct_filter = c3.number_input("短期涨幅过滤 (近3日 %)", value=5.0, step=1.0)
-        profit_threshold = c4.number_input("获利筹码阈值 (%)", value=80.0, step=5.0)
+    # ================= 全新升级：附带“一看就懂”的说明书 =================
+    with st.expander("🔍 展开查看【判定逻辑】与【核心参数调节】", expanded=True):
         
+        strategy_mode = st.radio("🎯 当前策略模式", ["模式A：量价共振 (均线+量价+筹码)", "模式B：MACD 纯波段"], horizontal=True)
+        st.markdown("---")
+        
+        if strategy_mode == "模式A：量价共振 (均线+量价+筹码)":
+            st.markdown("**⚙️ 量价共振参数：**")
+            c1, c2, c3, c4 = st.columns(4)
+            
+            vol_ratio = c1.number_input("放量突破阈值 (倍)", value=1.5, step=0.1)
+            ma_days = c2.number_input("长期均线周期", value=60, step=10)
+            pct_filter = c3.number_input("短期涨幅过滤 (近3日 %)", value=5.0, step=1.0)
+            profit_threshold = c4.number_input("获利筹码阈值 (%)", value=80.0, step=5.0)
+            
+            # 🌟 大白话说明书
+            st.markdown("""
+            <div class='param-desc'>
+                <b>💡 参数怎么调？有什么后果？</b><br>
+                • <b>放量倍数 (建议 1.2 ~ 2.5)</b>：调大(如2.0)要求真金白银进场，胜率高，但容易踏空；调小(如1.2)买点极多，但容易遇到主力骗线被套。<br>
+                • <b>长期均线 (建议 30 ~ 120)</b>：调大(如120)做稳妥的右侧大趋势，买点少但安全；调小(如20)买得早，容易买在半山腰。<br>
+                • <b>涨幅过滤 (建议 2 ~ 8)</b>：调大(如>8)专抓暴力拉升，爆发力强但容易追高；调小(如>2)做温和潜伏，稳当但涨得慢。<br>
+                • <b>获利筹码 (建议 60 ~ 95)</b>：调大(如90)要求上方绝对无套牢盘，信号极强但极少；调小(如60)上方有抛压，买点多但容易遇阻。
+            </div>
+            """, unsafe_allow_html=True)
+            
+            macd_buy_mode, macd_sell_mode, macd_sl, macd_tp = "", "", 0, 0
+            
+        else:
+            st.markdown("**⚙️ MACD 纯波段参数：**")
+            c1, c2 = st.columns(2)
+            macd_buy_mode = c1.selectbox("🟢 买入触发条件", ["MACD金叉 (DIF上穿DEA)", "MACD绿柱缩短"])
+            macd_sell_mode = c2.selectbox("🔴 卖出触发条件", ["MACD死叉 (DIF下穿DEA)", "MACD红柱缩短"])
+            
+            st.markdown("**🛡️ 兜底防守（可选）：**")
+            c3, c4 = st.columns(2)
+            macd_sl = c3.number_input("强制止损 (%)", value=-5.0, step=1.0)
+            macd_tp = c4.number_input("强制止盈 (%)", value=15.0, step=1.0)
+            
+            # 🌟 大白话说明书
+            st.markdown("""
+            <div class='param-desc'>
+                <b>💡 MACD 战法怎么选？</b><br>
+                • <b>买金叉 vs 绿柱缩短</b>：金叉买胜率高但滞后，成本高；绿柱缩短买在左侧底部，成本极低，但假信号多，考验心态。<br>
+                • <b>卖死叉 vs 红柱缩短</b>：死叉卖能扛住震荡，但利润回吐大；红柱缩短卖（动能衰退就跑）落袋为安最积极。<br>
+                • <b>止盈止损防守</b>：不管你MACD怎么选，跌破此处的硬止损/止盈线，系统都会强制平仓，防止大亏或利润飞走。
+            </div>
+            """, unsafe_allow_html=True)
+            
+            vol_ratio, ma_days, pct_filter, profit_threshold = 1.5, 60, 5.0, 80.0
+
         st.markdown("---")
         c5, c6, c7 = st.columns(3)
         trade_lots = c5.number_input("模拟买入手数 (1手=100股)", value=1, step=1)
         buy_fee = c6.number_input("买入费率 (%)", value=0.025, step=0.005, format="%.3f")
         sell_fee = c7.number_input("卖出费率 (%)", value=0.125, step=0.005, format="%.3f")
 
-    with st.expander("📖 展开查看【出场机制调节】"):
-        e1, e2, e3 = st.columns(3)
-        sl_mode = e1.radio("止损机制", ["固定比例止损", "移动止损 (回落5%)"])
-        stop_loss = e1.number_input("固定止损比例 (%)", value=-8.0, step=1.0, disabled=(sl_mode!="固定比例止损"))
-        
-        tp_mode = e2.radio("止盈机制", ["固定比例止盈", "移动止盈 (回落3%)"])
-        take_profit = e2.number_input("固定止盈比例 (%)", value=15.0, step=1.0, disabled=(tp_mode!="固定比例止盈"))
-        
-        hold_days = e3.number_input("最长持有天数", value=10, step=1)
+    with st.expander("📖 展开查看【出场机制说明】"):
+        if strategy_mode == "模式A：量价共振 (均线+量价+筹码)":
+            e1, e2, e3 = st.columns(3)
+            sl_mode = e1.radio("止损机制", ["固定比例止损", "移动止损 (回落5%)"])
+            stop_loss = e1.number_input("固定止损比例 (%)", value=-8.0, step=1.0, disabled=(sl_mode!="固定比例止损"))
+            
+            tp_mode = e2.radio("止盈机制", ["固定比例止盈", "移动止盈 (回落3%)"])
+            take_profit = e2.number_input("固定止盈比例 (%)", value=15.0, step=1.0, disabled=(tp_mode!="固定比例止盈"))
+            
+            hold_days = e3.number_input("最长持有天数", value=10, step=1)
+            
+            st.markdown("""
+            <div class='param-desc'>
+                <b>💡 止损止盈怎么设？</b><br>
+                • <b>固定止损 (建议 -5 ~ -10)</b>：到了目标死扛，数值越小亏得越少，但也越容易被主力洗盘扫出局。<br>
+                • <b>移动止损</b>：只要创新高，止损线跟着上移。专防“赚变亏”，是保住本金的神器。<br>
+                • <b>固定止盈 (建议 10 ~ 20)</b>：到点就跑，胜率高。缺点是容易错失大牛市。<br>
+                • <b>移动止盈</b>：不设死目标，从最高点回落才卖，专吃大波段，利润最肥。
+            </div>
+            """, unsafe_allow_html=True)
+        else:
+            # MACD模式已经在前面的面板里设了止损止盈参数，这里给个提示即可
+            sl_mode, stop_loss, tp_mode, take_profit, hold_days = "", 0, "", 0, 0
+            st.info("当前为 MACD 模式，止损止盈参数已在上方设定。")
 
     submitted = st.form_submit_button("🔄 应用参数并重新推演", type="primary")
     
     if submitted:
         st.session_state['current_code'] = clean_code
+        st.session_state['current_strategy'] = strategy_mode
 
 # --- 数据处理与回测逻辑 ---
 @st.cache_data(ttl=3600)
@@ -233,6 +290,7 @@ if submitted:
         st.error("数据拉取失败，或该周期历史数据不足。")
         st.session_state['backtest_data'] = None
     else:
+        # 均线与基础指标计算
         df['ma5'] = df['close'].rolling(5).mean()
         df['ma10'] = df['close'].rolling(10).mean()
         df['ma20'] = df['close'].rolling(20).mean()
@@ -244,6 +302,7 @@ if submitted:
         df['pct_3d'] = df['close'].pct_change(3) * 100
         df['profit_ratio'] = df['close'].rolling(60).apply(lambda x: (x < x[-1]).sum() / len(x) * 100, raw=True)
 
+        # MACD 计算
         exp12 = df['close'].ewm(span=12, adjust=False).mean()
         exp26 = df['close'].ewm(span=26, adjust=False).mean()
         df['dif'] = exp12 - exp26
@@ -268,32 +327,64 @@ if submitted:
         entry_date = None
         max_price_since_entry = 0
         
-        for i in range(ma_days, len(df)):
+        # ================== 核心回测引擎 ==================
+        for i in range(25, len(df)):
             row = df.iloc[i]
+            prev_row = df.iloc[i-1]
+            
             if not in_position:
-                if (not pd.isna(row['profit_ratio']) and
-                    row['volume'] > row['vol_ma20'] * vol_ratio and 
-                    row['close'] > row[f'ma{ma_days}'] and 
-                    row['pct_3d'] > pct_filter and
-                    row['profit_ratio'] > profit_threshold):
-                    
+                buy_signal = False
+                
+                if strategy_mode == "模式A：量价共振 (均线+量价+筹码)":
+                    if (not pd.isna(row['profit_ratio']) and
+                        row['volume'] > row['vol_ma20'] * vol_ratio and 
+                        row['close'] > row[f'ma{ma_days}'] and 
+                        row['pct_3d'] > pct_filter and
+                        row['profit_ratio'] > profit_threshold):
+                        buy_signal = True
+                
+                else: # 模式B：MACD
+                    if macd_buy_mode == "MACD金叉 (DIF上穿DEA)":
+                        if prev_row['dif'] <= prev_row['dea'] and row['dif'] > row['dea']:
+                            buy_signal = True
+                    elif macd_buy_mode == "MACD绿柱缩短":
+                        if row['macd_hist'] < 0 and row['macd_hist'] > prev_row['macd_hist']:
+                            buy_signal = True
+
+                if buy_signal:
                     in_position = True
                     entry_price = row['close']
                     entry_date = row.name
                     max_price_since_entry = entry_price
+                    
             else:
                 max_price_since_entry = max(max_price_since_entry, row['high'])
                 hold_days_count = (row.name - entry_date).days if freq_code=="d" else i - df.index.get_loc(entry_date)
                 pct_change = (row['close'] - entry_price) / entry_price * 100
                 
                 sell_signal = False
-                if sl_mode == "固定比例止损" and pct_change <= stop_loss: sell_signal = True
-                if sl_mode == "移动止损 (回落5%)" and (row['close'] - max_price_since_entry) / max_price_since_entry * 100 <= -5: sell_signal = True
                 
-                if tp_mode == "固定比例止盈" and pct_change >= take_profit: sell_signal = True
-                if tp_mode == "移动止盈 (回落3%)" and (row['close'] - max_price_since_entry) / max_price_since_entry * 100 <= -3 and max_price_since_entry > entry_price * 1.05: sell_signal = True
+                if strategy_mode == "模式A：量价共振 (均线+量价+筹码)":
+                    if sl_mode == "固定比例止损" and pct_change <= stop_loss: sell_signal = True
+                    if sl_mode == "移动止损 (回落5%)" and (row['close'] - max_price_since_entry) / max_price_since_entry * 100 <= -5: sell_signal = True
+                    if tp_mode == "固定比例止盈" and pct_change >= take_profit: sell_signal = True
+                    if tp_mode == "移动止盈 (回落3%)" and (row['close'] - max_price_since_entry) / max_price_since_entry * 100 <= -3 and max_price_since_entry > entry_price * 1.05: sell_signal = True
+                    if hold_days_count >= hold_days: sell_signal = True
                 
-                if hold_days_count >= hold_days: sell_signal = True
+                else: # 模式B：MACD
+                    if pct_change <= macd_sl: sell_signal = True
+                    if pct_change >= macd_tp: sell_signal = True
+                    
+                    if macd_sell_mode == "MACD死叉 (DIF下穿DEA)":
+                        if prev_row['dif'] >= prev_row['dea'] and row['dif'] < row['dea']:
+                            sell_signal = True
+                    elif macd_sell_mode == "MACD红柱缩短":
+                        if row['macd_hist'] > 0 and row['macd_hist'] < prev_row['macd_hist']:
+                            sell_signal = True
+                            
+                    # 跌破5日线兜底
+                    if row['close'] < row['ma5']:
+                        sell_signal = True
                 
                 if sell_signal:
                     trades.append(pct_change)
@@ -322,7 +413,6 @@ if submitted:
 # ================= 页面渲染 =================
 if st.session_state['backtest_data'] is not None:
     data = st.session_state['backtest_data']
-    # 当表单中输入新代码但没点提交时，这里展示的依然上一次的结果。但把当前的状态变量拿出来
     df = data['df']
     trade_records = data['trade_records']
     win_rate = data['win_rate']
@@ -341,7 +431,6 @@ if st.session_state['backtest_data'] is not None:
     if 'is_fullscreen' not in st.session_state:
         st.session_state['is_fullscreen'] = False
 
-    # --- 数据处理：解析系统交易并计算金额 ---
     sys_amounts = []
     for tr in trade_records:
         buy_cost = tr['buy_price'] * trade_lots * 100 * (1 + buy_fee)
@@ -350,7 +439,6 @@ if st.session_state['backtest_data'] is not None:
         tr['hold_days'] = (tr['sell_date'] - tr['buy_date']).days
         sys_amounts.append(tr['profit_amt'])
 
-    # --- 数据处理：解析用户真实输入并计算金额 (带过滤当前股票代码) ---
     my_real_trades = []
     current_buy = None
     if final_trades_text:
@@ -361,12 +449,11 @@ if st.session_state['backtest_data'] is not None:
                 try:
                     d_str = parts[0].strip()
                     d = pd.to_datetime(d_str).strftime('%Y-%m-%d')
-                    stock_code = parts[1].strip()[-6:] # 取后6位对比
+                    stock_code = parts[1].strip()[-6:]
                     typ = parts[2].strip()
                     p = float(parts[3].strip())
                     lots = int(parts[4].strip()) if len(parts) >= 5 else 1 
                     
-                    # 核心过滤：只有当前股票代码才纳入真实复盘
                     if stock_code == code_input[-6:]:
                         if typ in ['买', 'B', 'b']:
                             current_buy = {'date': d, 'price': p, 'lots': lots}
@@ -390,7 +477,6 @@ if st.session_state['backtest_data'] is not None:
                                 })
                 except: pass
 
-    # 布局控制
     if st.session_state['is_fullscreen']:
         col_right = st.container()
     else:
@@ -411,19 +497,14 @@ if st.session_state['backtest_data'] is not None:
 
             st.markdown(f"""
             <div class='v-card'>
-                <div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>历史阶段胜率支撑 <span style='font-size:12px; color:#8b949e; float:right;'>默认参数</span></div>
+                <div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>历史阶段胜率支撑 <span style='font-size:12px; color:#8b949e; float:right;'>当前模式</span></div>
                 <div style='display:flex; font-size:12px;' class='v-table-header'>
                     <div style='flex:2;'>阶段</div>
                     <div style='flex:1; text-align:center;'>胜率</div>
                     <div style='flex:1; text-align:right;'>平均收益</div>
                 </div>
                 <div style='display:flex; padding:10px 0; font-size:14px;' class='v-row-highlight'>
-                    <div style='flex:2;'>上升趋势 (当前)</div>
-                    <div style='flex:1; text-align:center;'>{win_rate:.1f}%</div>
-                    <div style='flex:1; text-align:right;'>+{avg_ret:.2f}%</div>
-                </div>
-                <div style='display:flex; padding:10px 0; font-size:14px;' class='v-row-normal'>
-                    <div style='flex:2;'>历史全部信号 ({len(trade_records)}次)</div>
+                    <div style='flex:2;'>当前策略</div>
                     <div style='flex:1; text-align:center;'>{win_rate:.1f}%</div>
                     <div style='flex:1; text-align:right;'>+{avg_ret:.2f}%</div>
                 </div>
@@ -532,14 +613,6 @@ if st.session_state['backtest_data'] is not None:
                         """, unsafe_allow_html=True)
                 else:
                     st.info("该股票暂无真实交易记录。")
-
-            with st.expander("📖 复盘数据计算说明"):
-                st.markdown(f"""
-                * **模拟买入手数**：当前设定为 **{trade_lots} 手**（1手=100股）。
-                * **费率扣除**：买入费率按 **{buy_fee*100:.3f}%** 扣除，卖出费率（含印花税）按 **{sell_fee*100:.3f}%** 扣除。
-                * **金额计算**：系统会根据买卖价、手数以及双边费率，自动算出**实际到手的盈亏金额**。
-                * **真实复盘输入**：格式为 `日期,代码,买卖,价格,手数`，系统会自动过滤只显示当前选中的股票。
-                """)
 
     with col_right:
         st.toggle("⛶ 开启 / 关闭 K线全屏展示", key="is_fullscreen")
