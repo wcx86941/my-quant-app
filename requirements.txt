@@ -1,0 +1,4 @@
+streamlit 
+baostock
+pandas
+plotly
