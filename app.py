@@ -5,30 +5,71 @@ import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from datetime import datetime
+import os
 
 # --- 页面基础设置 ---
 st.set_page_config(page_title="量化复盘工作台", layout="wide")
 
 is_dark = st.sidebar.toggle("🌙 切换为暗黑模式", value=False)
 
-# 侧边栏输入框 + 保存按钮
+# ================= 核心改造：永久保存本地文件 =================
+TRADES_FILE = "my_trades_record.txt"
+WATCHLIST_FILE = "my_watchlist.txt"
+
+def load_file(filename):
+    if os.path.exists(filename):
+        with open(filename, "r", encoding="utf-8") as f:
+            return f.read().strip()
+    return ""
+
+def save_file(filename, text):
+    with open(filename, "w", encoding="utf-8") as f:
+        f.write(text.strip())
+
+# 初始化 Session State
+if 'my_trades_text' not in st.session_state:
+    st.session_state['my_trades_text'] = load_file(TRADES_FILE)
+if 'watchlist' not in st.session_state:
+    wl_str = load_file(WATCHLIST_FILE)
+    st.session_state['watchlist'] = [c.strip() for c in wl_str.split(',') if c.strip()]
+
+# ================= 侧边栏 =================
+# 1. 自选股管理面板
+with st.sidebar.expander("⚙️ 管理我的自选股"):
+    if st.session_state['watchlist']:
+        stocks_to_remove = []
+        for code in st.session_state['watchlist']:
+            if st.checkbox(f"删除 {code}", key=f"del_{code}"):
+                stocks_to_remove.append(code)
+        if st.button("🗑️ 确认移除选中股票"):
+            for c in stocks_to_remove:
+                st.session_state['watchlist'].remove(c)
+            save_file(WATCHLIST_FILE, ",".join(st.session_state['watchlist']))
+            st.rerun()
+    else:
+        st.write("当前暂无自选股。")
+
+# 2. 真实实战记录
 st.sidebar.markdown("### 🎯 我的真实实战记录")
-st.sidebar.markdown("<span style='font-size:12px; color:gray;'>格式：日期,买/卖,价格,手数(可选)。<br>如：2024-02-05,买,218.50,2</span>", unsafe_allow_html=True)
+st.sidebar.markdown("<span style='font-size:12px; color:gray;'>格式：日期,股票代码,买/卖,价格,手数(可选)。<br>如：2026-11-05,300666,买,196.86,2</span>", unsafe_allow_html=True)
 
 with st.sidebar.form("my_trades_form"):
     my_trades_input = st.text_area(
         "输入你的真实买卖点",
-        value=st.session_state.get('my_trades_text', ""), 
-        placeholder="请在左侧输入你的真实买卖记录...",
-        height=200
+        value=st.session_state['my_trades_text'], 
+        placeholder="请输入真实买卖记录...",
+        height=250
     )
-    submit_trades = st.form_submit_button("💾 保存个人记录并刷新", use_container_width=True)
+    submit_trades = st.form_submit_button("💾 保存记录并刷新", use_container_width=True)
     if submit_trades:
         st.session_state['my_trades_text'] = my_trades_input
+        save_file(TRADES_FILE, my_trades_input)
+        st.toast("✅ 交易记录已永久保存！")
+        st.rerun()
 
-final_trades_text = st.session_state.get('my_trades_text', "")
+final_trades_text = st.session_state['my_trades_text']
 
-# 纯 CSS 规则
+# 纯 CSS 规则 (暗黑/日间)
 base_css = """
     .v-card { border-radius: 10px; padding: 16px; margin-bottom: 16px; }
     .v-card-blue { border: 2px solid #58a6ff; }
@@ -84,7 +125,6 @@ else:
     plotly_template = "plotly_white"
 
 st.markdown(f"<style>{base_css}{theme_css}</style>", unsafe_allow_html=True)
-
 text_color = "white" if is_dark else "#24292f"
 st.markdown(f"<h2 style='color: {text_color}; margin-bottom: 20px;'>📊 量化复盘工作台</h2>", unsafe_allow_html=True)
 
@@ -93,43 +133,66 @@ if 'backtest_data' not in st.session_state:
 
 # --- 顶部查询与表单区 ---
 with st.form("backtest_form"):
-    col1, col2, col3 = st.columns([1, 1, 1])
+    # 第一行：代码输入、下拉菜单、周期、自选按钮
+    col1, col2, col3, col4 = st.columns([1, 1, 1, 1])
+    
     with col1:
-        code_input = st.text_input("股票代码 (如 300666)", value="300666")
-        if len(code_input) == 6:
-            bs_code = f"sh.{code_input}" if code_input.startswith("6") else f"sz.{code_input}"
+        default_code = st.session_state.get('current_code', '300666')
+        code_input = st.text_input("股票代码 (如 300666)", value=default_code).strip()
+        if len(code_input) >= 6:
+            bs_code = f"sh.{code_input[-6:]}" if code_input[-6:].startswith("6") else f"sz.{code_input[-6:]}"
         else:
             bs_code = code_input
+    
     with col2:
+        # 自选股下拉菜单 (如果不为空则展示)
+        watchlist = st.session_state['watchlist']
+        if watchlist:
+            selected_wl = st.selectbox("⭐ 快速切换自选股", ["-- 选择 --"] + watchlist)
+            if selected_wl != "-- 选择 --" and selected_wl != code_input:
+                st.session_state['current_code'] = selected_wl
+                st.rerun()
+        else:
+            st.write("") # 占位
+    
+    with col3:
         freq_label = st.selectbox("K线周期", ["日K线", "周K线", "月K线"])
         freq_map = {"日K线": "d", "周K线": "w", "月K线": "m"}
         freq_code = freq_map[freq_label]
+    
+    with col4:
+        st.write("<div style='margin-top: 28px;'></div>", unsafe_allow_html=True)
+        # 加入自选逻辑
+        clean_code = code_input[-6:] if len(code_input) >= 6 else code_input
+        if clean_code in watchlist:
+            if st.form_submit_button("🗑️ 移出自选"):
+                watchlist.remove(clean_code)
+                save_file(WATCHLIST_FILE, ",".join(watchlist))
+                st.rerun()
+        else:
+            if st.form_submit_button("⭐ 加入自选"):
+                if clean_code:
+                    watchlist.insert(0, clean_code)
+                    st.session_state['watchlist'] = watchlist[:10] # 最多保留10只
+                    save_file(WATCHLIST_FILE, ",".join(st.session_state['watchlist']))
+                    st.rerun()
 
+    # 折叠面板与参数
     with st.expander("🔍 展开查看【判定逻辑】与【核心参数调节】"):
-        st.markdown("**📝 系统底层的 5 大判定维度：**")
-        st.markdown("""
-        *   **维度1-均线系统**：M5 > M10 > M20 > M60，多头排列。
-        *   **维度2-量价关系**：成交量显著放大，符合突破特征。
-        *   **维度3-MACD**：零轴上方金叉，红柱放大，动能强劲。
-        *   **维度4-筹码分布**：获利盘比例极高，上方无套牢。
-        *   **维度5-振幅空间**：前期底部缩量横盘，当前已脱离底部区域。
-        """)
-        
         st.markdown("**⚙️ 动态调节核心指标与交易参数：**")
         c1, c2, c3, c4 = st.columns(4)
         vol_ratio = c1.number_input("放量突破阈值 (倍)", value=1.5, step=0.1)
         ma_days = c2.number_input("长期均线周期", value=60, step=10)
         pct_filter = c3.number_input("短期涨幅过滤 (近3日 %)", value=5.0, step=1.0)
         profit_threshold = c4.number_input("获利筹码阈值 (%)", value=80.0, step=5.0)
-
+        
         st.markdown("---")
         c5, c6, c7 = st.columns(3)
         trade_lots = c5.number_input("模拟买入手数 (1手=100股)", value=1, step=1)
         buy_fee = c6.number_input("买入费率 (%)", value=0.025, step=0.005, format="%.3f")
         sell_fee = c7.number_input("卖出费率 (%)", value=0.125, step=0.005, format="%.3f")
 
-    with st.expander("📖 展开查看【回测总体说明】与【出场机制调节】"):
-        st.markdown("**⚙️ 动态调节出场机制：**")
+    with st.expander("📖 展开查看【出场机制调节】"):
         e1, e2, e3 = st.columns(3)
         sl_mode = e1.radio("止损机制", ["固定比例止损", "移动止损 (回落5%)"])
         stop_loss = e1.number_input("固定止损比例 (%)", value=-8.0, step=1.0, disabled=(sl_mode!="固定比例止损"))
@@ -140,6 +203,9 @@ with st.form("backtest_form"):
         hold_days = e3.number_input("最长持有天数", value=10, step=1)
 
     submitted = st.form_submit_button("🔄 应用参数并重新推演", type="primary")
+    
+    if submitted:
+        st.session_state['current_code'] = clean_code
 
 # --- 数据处理与回测逻辑 ---
 @st.cache_data(ttl=3600)
@@ -256,6 +322,7 @@ if submitted:
 # ================= 页面渲染 =================
 if st.session_state['backtest_data'] is not None:
     data = st.session_state['backtest_data']
+    # 当表单中输入新代码但没点提交时，这里展示的依然上一次的结果。但把当前的状态变量拿出来
     df = data['df']
     trade_records = data['trade_records']
     win_rate = data['win_rate']
@@ -283,41 +350,44 @@ if st.session_state['backtest_data'] is not None:
         tr['hold_days'] = (tr['sell_date'] - tr['buy_date']).days
         sys_amounts.append(tr['profit_amt'])
 
-    # --- 数据处理：解析用户真实输入并计算金额 ---
+    # --- 数据处理：解析用户真实输入并计算金额 (带过滤当前股票代码) ---
     my_real_trades = []
     current_buy = None
     if final_trades_text:
         lines = final_trades_text.strip().split('\n')
         for line in lines:
             parts = line.split(',')
-            if len(parts) >= 3:
+            if len(parts) >= 4:
                 try:
                     d_str = parts[0].strip()
                     d = pd.to_datetime(d_str).strftime('%Y-%m-%d')
-                    typ = parts[1].strip()
-                    p = float(parts[2].strip())
-                    lots = int(parts[3].strip()) if len(parts) >= 4 else 1 
+                    stock_code = parts[1].strip()[-6:] # 取后6位对比
+                    typ = parts[2].strip()
+                    p = float(parts[3].strip())
+                    lots = int(parts[4].strip()) if len(parts) >= 5 else 1 
                     
-                    if typ in ['买', 'B', 'b']:
-                        current_buy = {'date': d, 'price': p, 'lots': lots}
-                    elif typ in ['卖', 'S', 's']:
-                        if current_buy:
-                            buy_cost = current_buy['price'] * current_buy['lots'] * 100 * (1 + buy_fee)
-                            sell_revenue = p * current_buy['lots'] * 100 * (1 - sell_fee)
-                            profit_amt = sell_revenue - buy_cost
-                            pct = (sell_revenue - buy_cost) / buy_cost * 100
-                            h_days = (pd.to_datetime(d) - pd.to_datetime(current_buy['date'])).days
-                            
-                            my_real_trades.append({
-                                'buy_date': current_buy['date'], 'buy_price': current_buy['price'], 'lots': current_buy['lots'],
-                                'sell_date': d, 'sell_price': p, 'pct': pct, 'profit_amt': profit_amt, 'hold_days': h_days
-                            })
-                            current_buy = None
-                        else:
-                            my_real_trades.append({
-                                'buy_date': '--', 'buy_price': 0, 'lots': lots,
-                                'sell_date': d, 'sell_price': p, 'pct': 0, 'profit_amt': 0, 'hold_days': 0
-                            })
+                    # 核心过滤：只有当前股票代码才纳入真实复盘
+                    if stock_code == code_input[-6:]:
+                        if typ in ['买', 'B', 'b']:
+                            current_buy = {'date': d, 'price': p, 'lots': lots}
+                        elif typ in ['卖', 'S', 's']:
+                            if current_buy:
+                                buy_cost = current_buy['price'] * current_buy['lots'] * 100 * (1 + buy_fee)
+                                sell_revenue = p * current_buy['lots'] * 100 * (1 - sell_fee)
+                                profit_amt = sell_revenue - buy_cost
+                                pct = (sell_revenue - buy_cost) / buy_cost * 100
+                                h_days = (pd.to_datetime(d) - pd.to_datetime(current_buy['date'])).days
+                                
+                                my_real_trades.append({
+                                    'buy_date': current_buy['date'], 'buy_price': current_buy['price'], 'lots': current_buy['lots'],
+                                    'sell_date': d, 'sell_price': p, 'pct': pct, 'profit_amt': profit_amt, 'hold_days': h_days
+                                })
+                                current_buy = None
+                            else:
+                                my_real_trades.append({
+                                    'buy_date': '--', 'buy_price': 0, 'lots': lots,
+                                    'sell_date': d, 'sell_price': p, 'pct': 0, 'profit_amt': 0, 'hold_days': 0
+                                })
                 except: pass
 
     # 布局控制
@@ -327,7 +397,6 @@ if st.session_state['backtest_data'] is not None:
         col_left, col_right = st.columns([1, 1.5])
         
         with col_left:
-            # 1. 当前阶段
             st.markdown(f"""
             <div class='v-card v-card-blue'>
                 <div style='display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;'>
@@ -340,7 +409,6 @@ if st.session_state['backtest_data'] is not None:
             </div>
             """, unsafe_allow_html=True)
 
-            # 2. 胜率支撑
             st.markdown(f"""
             <div class='v-card'>
                 <div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>历史阶段胜率支撑 <span style='font-size:12px; color:#8b949e; float:right;'>默认参数</span></div>
@@ -362,10 +430,8 @@ if st.session_state['backtest_data'] is not None:
             </div>
             """, unsafe_allow_html=True)
 
-            # 3. 标签页切换复盘
             tab1, tab2 = st.tabs(["🤖 系统历史信号复盘", "👤 我的真实实战记录"])
             
-            # ================= 系统复盘 Tab =================
             with tab1:
                 if trade_records:
                     for tr in trade_records[-5:][::-1]: 
@@ -415,7 +481,6 @@ if st.session_state['backtest_data'] is not None:
                 else:
                     st.info("所选参数下，系统未触发交易。")
                     
-            # ================= 真实复盘 Tab =================
             with tab2:
                 if my_real_trades:
                     for tr in my_real_trades[::-1]: 
@@ -466,14 +531,14 @@ if st.session_state['backtest_data'] is not None:
                         </div>
                         """, unsafe_allow_html=True)
                 else:
-                    st.info("请在左侧边栏输入你的真实买卖记录。")
+                    st.info("该股票暂无真实交易记录。")
 
             with st.expander("📖 复盘数据计算说明"):
                 st.markdown(f"""
                 * **模拟买入手数**：当前设定为 **{trade_lots} 手**（1手=100股）。
                 * **费率扣除**：买入费率按 **{buy_fee*100:.3f}%** 扣除，卖出费率（含印花税）按 **{sell_fee*100:.3f}%** 扣除。
                 * **金额计算**：系统会根据买卖价、手数以及双边费率，自动算出**实际到手的盈亏金额**。
-                * **真实复盘输入**：左侧输入时，如果不写手数默认 1 手；如 `,5` 则按 5 手算。
+                * **真实复盘输入**：格式为 `日期,代码,买卖,价格,手数`，系统会自动过滤只显示当前选中的股票。
                 """)
 
     with col_right:
@@ -511,7 +576,6 @@ if st.session_state['backtest_data'] is not None:
         fig.add_trace(go.Scatter(x=df.index, y=df['ma120'], line=dict(color='#7d8590', width=1.5), name='MA120'), row=1, col=1)
         fig.add_trace(go.Scatter(x=df.index, y=df['ma250'], line=dict(color='#e3b341', width=1.5), name='MA250'), row=1, col=1)
 
-        # ================== 系统买卖点 ==================
         if trade_records:
             buy_dates = [tr['buy_date'] for tr in trade_records]
             buy_y = []
@@ -532,7 +596,6 @@ if st.session_state['backtest_data'] is not None:
                 else:
                     sell_y.append(tr['sell_price'] * 1.02)
                 
-                # 系统悬浮窗里的红绿配色
                 pct_col = '#f85149' if tr['pct'] > 0 else '#3fb950'
                 amt_col = '#f85149' if tr['profit_amt'] > 0 else '#3fb950'
                 sell_hover.append(f"<b>系统卖出</b><br>日期: {tr['sell_date'].strftime('%Y-%m-%d')}<br>价格: {tr['sell_price']:.2f}<br>盈亏比例: <span style='color:{pct_col};'>{tr['pct']:+.2f}%</span><br>盈亏金额: <span style='color:{amt_col};'>{tr['profit_amt']:+.2f}元</span>")
@@ -547,7 +610,6 @@ if st.session_state['backtest_data'] is not None:
                 hovertext=sell_hover, hoverinfo='text',
                 name='系统卖点', showlegend=False), row=1, col=1)
 
-        # ================== 真实买卖点 ==================
         my_buy_dates, my_buy_y, my_buy_hover = [], [], []
         my_sell_dates, my_sell_y, my_sell_hover = [], [], []
         
@@ -570,7 +632,6 @@ if st.session_state['backtest_data'] is not None:
                     else:
                         my_sell_y.append(tr['sell_price'] * 1.02)
                     
-                    # 真实悬浮窗里的红绿配色
                     pct_col = '#f85149' if tr['pct'] > 0 else '#3fb950'
                     amt_col = '#f85149' if tr['profit_amt'] > 0 else '#3fb950'
                     my_sell_hover.append(f"<b>我的真实卖出</b><br>日期: {tr['sell_date']}<br>价格: {tr['sell_price']:.2f}<br>盈亏比例: <span style='color:{pct_col};'>{tr['pct']:+.2f}%</span><br>盈亏金额: <span style='color:{amt_col};'>{tr['profit_amt']:+.2f}元</span>")
