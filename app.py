@@ -8,49 +8,69 @@ from datetime import datetime
 # --- 页面基础设置 ---
 st.set_page_config(page_title="量化复盘工作台", layout="wide")
 
-# 注入 CSS 完美复刻 V15 的暗黑卡片风格
-st.markdown("""
-<style>
-    /* 全局背景与文字 */
-    .stApp { background-color: #0d1117; color: #c9d1d9; }
-    
-    /* 移除顶部自带的横线 */
-    header {visibility: hidden;}
-    
-    /* 侧边栏背景 */
-    [data-testid="stSidebar"] { background-color: #161b22; border-right: 1px solid #30363d; }
+# 🌟 核心修改点：把 value=True 改成了 value=False，默认就是日间模式(黑白)
+is_dark = st.sidebar.toggle("🌙 切换为暗黑模式", value=False)
 
-    /* 卡片外框 */
-    .v-card { background-color: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+# 基础CSS
+base_css = """
+<style>
+    .v-card { border-radius: 10px; padding: 16px; margin-bottom: 16px; }
     .v-card-blue { border: 2px solid #58a6ff; }
-    
-    /* 阶段标签 (红色胶囊) */
     .v-tag-red { background-color: #da3633; color: white; padding: 4px 12px; border-radius: 15px; font-weight: bold; font-size: 14px; }
     .v-tag-green { background-color: #238636; color: white; padding: 4px 12px; border-radius: 15px; font-weight: bold; font-size: 14px; }
     .v-tag-blue { background-color: #1f6feb; color: white; padding: 4px 12px; border-radius: 15px; font-weight: bold; font-size: 14px; }
-
-    /* 策略框 */
-    .v-strategy { background-color: #0d1117; border: 1px solid #30363d; padding: 12px; border-radius: 8px; margin-top: 12px; }
-    .v-strategy-title { font-size: 12px; color: #8b949e; }
-    .v-strategy-text { color: #d29922; font-weight: bold; font-size: 14px; }
-
-    /* 表头与高亮行 */
-    .v-table-header { color: #8b949e; border-bottom: 1px solid #30363d; padding-bottom: 8px; font-size: 14px; }
-    .v-row-highlight { background-color: rgba(56, 139, 253, 0.15); font-weight: bold; }
-    .v-row-normal { border-bottom: 1px solid #21262d; color: #8b949e; }
-    
-    /* 红色绿色 */
-    .text-red { color: #f85149; }
-    .text-green { color: #3fb950; }
-    
-    /* BS 交易卡片 */
-    .v-trade-card { display: flex; justify-content: space-between; align-items: center; background-color: #0d1117; padding: 10px; border-radius: 6px; margin-bottom: 8px; }
+    .v-strategy-title { font-size: 12px; }
+    .v-strategy-text { font-weight: bold; font-size: 14px; }
+    .v-table-header { border-bottom: 1px solid; padding-bottom: 8px; font-size: 14px; }
+    .v-trade-card { display: flex; justify-content: space-between; align-items: center; padding: 10px; border-radius: 6px; margin-bottom: 8px; }
     .v-trade-b { color: #f85149; font-weight: bold; width: 60px; }
     .v-trade-s { color: #3fb950; font-weight: bold; width: 60px; }
 </style>
-""", unsafe_allow_html=True)
+"""
 
-st.markdown("<h2 style='color: white;'>📊 量化复盘工作台</h2>", unsafe_allow_html=True)
+# 日间模式 (默认：白底黑字，对比度高，阳光下清晰)
+if not is_dark:
+    theme_css = """
+    <style>
+        .stApp { background-color: #ffffff; color: #24292f; }
+        [data-testid="stSidebar"] { background-color: #f6f8fa; border-right: 1px solid #d0d7de; }
+        .v-card { background-color: #f6f8fa; border: 1px solid #d0d7de; }
+        .v-strategy { background-color: #ffffff; border: 1px solid #d0d7de; padding: 12px; border-radius: 8px; margin-top: 12px; }
+        .v-strategy-title { color: #57606a; }
+        .v-strategy-text { color: #9a6700; }
+        .v-table-header { color: #57606a; border-bottom-color: #d0d7de; }
+        .v-row-highlight { background-color: rgba(56, 139, 253, 0.1); font-weight: bold; color: #0969da; }
+        .v-row-normal { border-bottom: 1px solid #d0d7de; color: #57606a; }
+        .v-trade-card { background-color: #ffffff; border: 1px solid #d0d7de; }
+        .text-main { color: #24292f; }
+        .text-sub { color: #57606a; }
+    </style>
+    """
+    plotly_template = "plotly_white"
+# 暗黑模式 (夜间：黑底白字，护眼)
+else:
+    theme_css = """
+    <style>
+        .stApp { background-color: #0d1117; color: #c9d1d9; }
+        [data-testid="stSidebar"] { background-color: #161b22; border-right: 1px solid #30363d; }
+        .v-card { background-color: #161b22; border: 1px solid #30363d; }
+        .v-strategy { background-color: #0d1117; border: 1px solid #30363d; padding: 12px; border-radius: 8px; margin-top: 12px; }
+        .v-strategy-title { color: #8b949e; }
+        .v-strategy-text { color: #d29922; }
+        .v-table-header { color: #8b949e; border-bottom-color: #30363d; }
+        .v-row-highlight { background-color: rgba(56, 139, 253, 0.15); font-weight: bold; }
+        .v-row-normal { border-bottom: 1px solid #21262d; color: #8b949e; }
+        .v-trade-card { background-color: #0d1117; }
+        .text-main { color: white; }
+        .text-sub { color: #8b949e; }
+    </style>
+    """
+    plotly_template = "plotly_dark"
+
+st.markdown(base_css + theme_css, unsafe_allow_html=True)
+text_color = "white" if is_dark else "#24292f"
+
+st.markdown(f"<h2 style='color: {text_color};'>📊 量化复盘工作台</h2>", unsafe_allow_html=True)
 
 # --- 顶部查询与表单区 ---
 with st.form("backtest_form"):
@@ -61,8 +81,11 @@ with st.form("backtest_form"):
             bs_code = f"sh.{code_input}" if code_input.startswith("6") else f"sz.{code_input}"
         else:
             bs_code = code_input
+    with col2:
+        freq_label = st.selectbox("K线周期", ["日K线", "周K线", "月K线"])
+        freq_map = {"日K线": "d", "周K线": "w", "月K线": "m"}
+        freq_code = freq_map[freq_label]
 
-    # --- 模块A：折叠面板1 - 判定逻辑与核心参数调节 ---
     with st.expander("🔍 展开查看【判定逻辑】与【核心参数调节】"):
         st.markdown("**📝 系统底层的 5 大判定维度：**")
         st.markdown("""
@@ -79,7 +102,6 @@ with st.form("backtest_form"):
         ma_days = c2.number_input("长期均线周期", value=60, step=10)
         pct_filter = c3.number_input("短期涨幅过滤 (近3日 %)", value=5.0, step=1.0)
 
-    # --- 模块B：折叠面板2 - 回测规则与出场机制 ---
     with st.expander("📖 展开查看【回测总体说明】与【出场机制调节】"):
         st.markdown("""
         **📝 回测计算与买卖点定义说明：**
@@ -88,7 +110,6 @@ with st.form("backtest_form"):
         *   **🟢 买入点**：当满足“判定参数”的当天尾盘买入。
         *   **🔴 卖出点**：触发下方止盈止损条件卖出；若未触发，最长持有10个交易日后强制卖出。
         *   **📊 胜率计算**：(盈利卖出次数) ÷ (总买入次数)。
-        *   **⚠️ 参数敏感性**：如果参数调得太严，样本变少，胜率变高但容易错过行情；调得太宽，胜率下降。
         """)
         st.markdown("**⚙️ 动态调节出场机制：**")
         e1, e2, e3 = st.columns(3)
@@ -100,16 +121,15 @@ with st.form("backtest_form"):
         
         hold_days = e3.number_input("最长持有天数", value=10, step=1)
 
-    # 提交按钮
     submitted = st.form_submit_button("🔄 应用参数并重新推演", type="primary")
 
 # --- 数据处理与回测逻辑 ---
 @st.cache_data(ttl=3600)
-def get_stock_data(code):
+def get_stock_data(code, freq):
     lg = bs.login()
-    rs = bs.query_history_k_data_plus(code, "date,open,high,low,close,volume,amount,pctChg,turn", 
-                                     start_date="2020-01-01", end_date=datetime.today().strftime('%Y-%m-%d'), 
-                                     frequency="d", adjustflag="2")
+    rs = bs.query_history_k_data_plus(code, "date,open,high,low,close,volume", 
+                                     start_date="2018-01-01", end_date=datetime.today().strftime('%Y-%m-%d'), 
+                                     frequency=freq, adjustflag="2")
     data_list = []
     while (rs.error_code == '0') & rs.next():
         data_list.append(rs.get_row_data())
@@ -122,11 +142,11 @@ def get_stock_data(code):
     return df.set_index('date')
 
 if submitted:
-    with st.spinner(f"正在云端拉取 {bs_code} 真实数据..."):
-        df = get_stock_data(bs_code)
+    with st.spinner(f"正在拉取 {bs_code} 的 {freq_label} 数据..."):
+        df = get_stock_data(bs_code, freq_code)
         
     if df is None or len(df) < 100:
-        st.error("数据拉取失败，请检查股票代码。")
+        st.error("数据拉取失败，或该周期历史数据不足。")
     else:
         # 指标计算
         df['ma20'] = df['close'].rolling(20).mean()
@@ -145,7 +165,7 @@ if submitted:
         else:
             phase, tag_class, color_code = "震荡筑底/反弹", "v-tag-blue", "#58a6ff"
 
-        # --- 页面布局：左右两栏 ---
+        # --- 页面布局 ---
         col_left, col_right = st.columns([1, 1.5])
 
         with col_left:
@@ -153,11 +173,11 @@ if submitted:
             st.markdown(f"""
             <div class='v-card v-card-blue'>
                 <div style='display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;'>
-                    <span style='font-weight:bold; color:white;'>当前阶段判定</span>
+                    <span style='font-weight:bold; color:{text_color};'>当前阶段判定</span>
                     <span class='{tag_class}'>{phase}</span>
                 </div>
-                <div style='font-size:14px; color:#8b949e; line-height:1.5;'>
-                    股票代码: {code_input} | 最新收盘: <span style='color:{color_code}; font-weight:bold;'>{current_close:.2f}</span>
+                <div class='text-sub' style='font-size:14px; line-height:1.5;'>
+                    股票代码: {code_input} ({freq_label}) | 最新收盘: <span style='color:{color_code}; font-weight:bold;'>{current_close:.2f}</span>
                 </div>
                 <div class='v-strategy'>
                     <div class='v-strategy-title'>💡 系统应对策略</div>
@@ -184,7 +204,7 @@ if submitted:
                         max_price_since_entry = entry_price
                 else:
                     max_price_since_entry = max(max_price_since_entry, row['high'])
-                    hold_days_count = (row.name - entry_date).days
+                    hold_days_count = (row.name - entry_date).days if freq_code=="d" else i - df.index.get_loc(entry_date)
                     pct_change = (row['close'] - entry_price) / entry_price * 100
                     
                     sell_signal = False
@@ -216,16 +236,16 @@ if submitted:
 
             st.markdown(f"""
             <div class='v-card'>
-                <div style='font-weight:bold; color:white; margin-bottom:10px;'>历史阶段胜率支撑 <span style='font-size:12px; color:#8b949e; float:right;'>默认参数</span></div>
+                <div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>历史阶段胜率支撑 <span style='font-size:12px; color:#8b949e; float:right;'>默认参数</span></div>
                 <div style='display:flex; font-size:12px;' class='v-table-header'>
                     <div style='flex:2;'>阶段</div>
                     <div style='flex:1; text-align:center;'>胜率</div>
                     <div style='flex:1; text-align:right;'>平均收益</div>
                 </div>
                 <div style='display:flex; padding:10px 0; font-size:14px;' class='v-row-highlight'>
-                    <div style='flex:2; color:#58a6ff;'>上升趋势 (当前)</div>
-                    <div style='flex:1; text-align:center; color:#f85149;'>{win_rate:.1f}%</div>
-                    <div style='flex:1; text-align:right; color:#f85149;'>+{avg_ret:.2f}%</div>
+                    <div style='flex:2;'>上升趋势 (当前)</div>
+                    <div style='flex:1; text-align:center;'>{win_rate:.1f}%</div>
+                    <div style='flex:1; text-align:right;'>+{avg_ret:.2f}%</div>
                 </div>
                 <div style='display:flex; padding:10px 0; font-size:14px;' class='v-row-normal'>
                     <div style='flex:2;'>历史全部信号 ({len(trades)}次)</div>
@@ -237,20 +257,20 @@ if submitted:
 
             # 4. 实战复盘卡片
             st.markdown("<div class='v-card'>", unsafe_allow_html=True)
-            st.markdown("<div style='font-weight:bold; color:white; margin-bottom:10px;'>我的历史实战复盘</div>", unsafe_allow_html=True)
+            st.markdown(f"<div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>我的历史实战复盘</div>", unsafe_allow_html=True)
             if trade_records:
-                for tr in trade_records[-5:][::-1]: # 只显示最近5笔
+                for tr in trade_records[-5:][::-1]: 
                     pct = tr['pct']
                     color = "#f85149" if pct > 0 else "#3fb950"
                     st.markdown(f"""
                     <div class='v-trade-card'>
                         <div class='v-trade-b'>B (买)</div>
-                        <div style='color:#c9d1d9; font-size:12px;'>均价 {tr['buy_price']:.2f}</div>
-                        <div style='color:#58a6ff; font-size:12px;'>尾盘确认：{tr['buy_date']}</div>
+                        <div class='text-main' style='font-size:12px;'>均价 {tr['buy_price']:.2f}</div>
+                        <div class='text-sub' style='font-size:12px;'>尾盘确认：{tr['buy_date']}</div>
                     </div>
                     <div class='v-trade-card' style='margin-top:-4px;'>
                         <div class='v-trade-s'>S (卖)</div>
-                        <div style='color:#c9d1d9; font-size:12px;'>均价 {tr['sell_price']:.2f}</div>
+                        <div class='text-main' style='font-size:12px;'>均价 {tr['sell_price']:.2f}</div>
                         <div style='color:{color}; font-size:12px;'>{tr['sell_date']} ({pct:+.2f}%)</div>
                     </div>
                     """, unsafe_allow_html=True)
@@ -261,21 +281,29 @@ if submitted:
         with col_right:
             # 5. K线图
             st.markdown("<div class='v-card'>", unsafe_allow_html=True)
-            st.markdown(f"<div style='font-weight:bold; color:white; margin-bottom:10px;'>K线与均线展示 (前复权)</div>", unsafe_allow_html=True)
-            fig = go.Figure(data=[go.Candlestick(x=df.index, open=df['open'], high=df['high'], low=df['low'], close=df['close'], increasing_line_color='#f85149', decreasing_line_color='#3fb950')])
-            fig.add_trace(go.Scatter(x=df.index, y=df['ma20'], line=dict(color='#d29922', width=1), name='MA20'))
-            fig.add_trace(go.Scatter(x=df.index, y=df[f'ma{ma_days}'], line=dict(color='#58a6ff', width=1), name=f'MA{ma_days}'))
+            st.markdown(f"<div style='font-weight:bold; color:{text_color}; margin-bottom:10px;'>{freq_label}展示 (前复权) <span style='font-size:12px; color:#8b949e;'>(💡按住图表可左右拖动)</span></div>", unsafe_allow_html=True)
             
+            fig = go.Figure(data=[go.Candlestick(x=df.index, open=df['open'], high=df['high'], low=df['low'], close=df['close'], increasing_line_color='#f85149', decreasing_line_color='#3fb950')])
+            fig.add_trace(go.Scatter(x=df.index, y=df['ma20'], line=dict(color='#d29922', width=1.5), name='MA20'))
+            fig.add_trace(go.Scatter(x=df.index, y=df[f'ma{ma_days}'], line=dict(color='#58a6ff', width=1.5), name=f'MA{ma_days}'))
+            
+            start_idx = max(0, len(df) - 120)
+            default_range = [df.index[start_idx], df.index[-1]]
+
             fig.update_layout(
-                height=500, 
+                height=600, 
                 xaxis_rangeslider_visible=False, 
-                template="plotly_dark",
+                template=plotly_template,
                 margin=dict(l=10, r=10, t=10, b=10),
                 paper_bgcolor='rgba(0,0,0,0)', 
                 plot_bgcolor='rgba(0,0,0,0)',
-                xaxis=dict(rangebreaks=[dict(bounds=["sat", "mon"])])
+                xaxis=dict(
+                    range=default_range, 
+                    rangebreaks=[dict(bounds=["sat", "mon"])] if freq_code == "d" else [] 
+                ),
+                dragmode='pan'
             )
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, use_container_width=True, config={'scrollZoom': True})
             st.markdown("</div>", unsafe_allow_html=True)
 
 else:
