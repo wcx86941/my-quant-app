@@ -211,7 +211,7 @@ with st.form("backtest_form"):
             macd_sell_mode = c2.selectbox("🔴 卖出触发条件", ["MACD死叉 (DIF下穿DEA)", "MACD红柱缩短"], disabled=is_locked)
             
             if ai_optimize:
-                st.info("🤖 AI 寻优已开启：系统将无视上方买卖条件，遍历 864 种组合（含最优防守均线），自动寻找最佳参数。")
+                st.info("🤖 AI 寻优已开启：系统将遍历 864 种组合（含防守均线），自动寻找最佳参数。")
             
             vol_ratio, ma_days, pct_filter, profit_threshold = DEFAULTS['vol_ratio'], DEFAULTS['ma_days'], DEFAULTS['pct_filter'], DEFAULTS['profit_threshold']
 
@@ -328,6 +328,14 @@ if submitted:
         best_ma_defend = None
 
         if strategy_mode == "模式B：MACD 纯波段" and ai_optimize:
+            # 🌟 核心提速改造：转为 Numpy 数组，彻底抛弃 Pandas 的慢速寻址！
+            close_np = df['close'].values
+            dif_np = df['dif'].values
+            dea_np = df['dea'].values
+            hist_np = df['macd_hist'].values
+            ma_defend_np = {m: df[f'ma{m}'].values for m in range(5, 11)}
+            n = len(df)
+
             best_score = -9999999
             best_params = {}
             buy_modes = ["MACD金叉 (DIF上穿DEA)", "MACD绿柱缩短"]
@@ -342,34 +350,41 @@ if submitted:
                         for tp in tp_range:
                             for ma_def in ma_range:
                                 in_pos = False
-                                ep, ed = 0, None
-                                temp_records = []
+                                ep = 0
+                                total_profit = 0
+                                ma_arr = ma_defend_np[ma_def]
                                 
-                                for i in range(25, len(df)):
-                                    row = df.iloc[i]
-                                    prev_row = df.iloc[i-1]
+                                # 极速循环
+                                for i in range(25, n):
                                     if not in_pos:
                                         sig = False
-                                        if b_mode == "MACD金叉 (DIF上穿DEA)" and prev_row['dif'] <= prev_row['dea'] and row['dif'] > row['dea']: sig = True
-                                        if b_mode == "MACD绿柱缩短" and row['macd_hist'] < 0 and row['macd_hist'] > prev_row['macd_hist']: sig = True
-                                        if sig:
-                                            in_pos = True; ep = row['close']; ed = row.name
-                                    else:
-                                        pct = (row['close'] - ep) / ep * 100
-                                        sig = False
-                                        if pct <= sl or pct >= tp: sig = True
-                                        if s_mode == "MACD死叉 (DIF下穿DEA)" and prev_row['dif'] >= prev_row['dea'] and row['dif'] < row['dea']: sig = True
-                                        if s_mode == "MACD红柱缩短" and row['macd_hist'] > 0 and row['macd_hist'] < prev_row['macd_hist']: sig = True
+                                        if b_mode == "MACD金叉 (DIF上穿DEA)":
+                                            if dif_np[i-1] <= dea_np[i-1] and dif_np[i] > dea_np[i]: sig = True
+                                        elif b_mode == "MACD绿柱缩短":
+                                            if hist_np[i] < 0 and hist_np[i] > hist_np[i-1]: sig = True
                                         
-                                        if row['close'] < row[f'ma{ma_def}']: sig = True
+                                        if sig:
+                                            in_pos = True
+                                            ep = close_np[i]
+                                    else:
+                                        pct = (close_np[i] - ep) / ep * 100
+                                        sig = False
+                                        
+                                        if pct <= sl or pct >= tp: sig = True
+                                        
+                                        if s_mode == "MACD死叉 (DIF下穿DEA)":
+                                            if dif_np[i-1] >= dea_np[i-1] and dif_np[i] < dea_np[i]: sig = True
+                                        elif s_mode == "MACD红柱缩短":
+                                            if hist_np[i] > 0 and hist_np[i] < hist_np[i-1]: sig = True
+                                            
+                                        if close_np[i] < ma_arr[i]: sig = True
                                         
                                         if sig:
                                             in_pos = False
                                             buy_cost = ep * trade_lots * 100 * (1 + buy_fee/100)
-                                            sell_rev = row['close'] * trade_lots * 100 * (1 - sell_fee/100)
-                                            temp_records.append({"profit_amt": sell_rev - buy_cost, "pct": pct})
+                                            sell_rev = close_np[i] * trade_lots * 100 * (1 - sell_fee/100)
+                                            total_profit += (sell_rev - buy_cost)
                                 
-                                total_profit = sum(r['profit_amt'] for r in temp_records)
                                 if total_profit > best_score:
                                     best_score = total_profit
                                     best_params = {"buy": b_mode, "sell": s_mode, "sl": sl, "tp": tp, "ma_defend": ma_def}
@@ -504,11 +519,9 @@ if st.session_state['backtest_data'] is not None:
         tr['seq'] = i + 1
         sys_amounts.append(tr['profit_amt'])
 
-    # 解析真实交易（修复：支持未平仓和做T）
     my_real_trades = []
     current_buy = None
     if final_trades_text:
-        # 先按日期和买卖排序，保证逻辑正确
         raw_lines = final_trades_text.strip().split('\n')
         parsed_raw = []
         for line in raw_lines:
@@ -521,7 +534,6 @@ if st.session_state['backtest_data'] is not None:
                     p = float(parts[3].strip())
                     lots = int(parts[4].strip()) if len(parts) >= 5 else 1 
                     if stock_code == code_input[-6:]:
-                        # 买入排前面，卖出排后面（处理做T）
                         sort_order = 0 if typ in ['买', 'B', 'b'] else 1
                         parsed_raw.append({'date': d, 'type': typ, 'price': p, 'lots': lots, 'sort': sort_order})
                 except: pass
@@ -531,13 +543,9 @@ if st.session_state['backtest_data'] is not None:
         seq = 1
         for item in parsed_raw:
             if item['type'] in ['买', 'B', 'b']:
-                if current_buy: # 如果连续买，不合并，暂时覆盖（正常是一买一卖）
-                    current_buy = item 
-                else:
-                    current_buy = item
+                current_buy = item
             elif item['type'] in ['卖', 'S', 's']:
                 if current_buy:
-                    # 检查是否同一天（做T）
                     is_t = (current_buy['date'] == item['date'])
                     profit_amt = (item['price'] - current_buy['price']) * current_buy['lots'] * 100 - (current_buy['price'] + item['price']) * current_buy['lots'] * 100 * buy_fee
                     pct = (item['price'] - current_buy['price']) / current_buy['price'] * 100
@@ -558,7 +566,6 @@ if st.session_state['backtest_data'] is not None:
                     })
                     seq += 1
                     
-        # 拯救最后的未平仓买单
         if current_buy:
             my_real_trades.append({
                 'buy_date': current_buy['date'], 'buy_price': current_buy['price'], 'lots': current_buy['lots'],
@@ -656,12 +663,10 @@ if st.session_state['backtest_data'] is not None:
                 if my_real_trades:
                     for tr in my_real_trades[::-1]: 
                         color = "#f85149" if tr['pct'] > 0 else "#3fb950"
-                        # 处理未平仓展示
                         s_date_str = "持仓中" if not tr['sell_date'] else tr['sell_date']
                         s_price_str = "未卖出" if not tr['sell_price'] else f"{tr['sell_price']:.2f}"
                         profit_str = "浮动盈亏" if not tr['sell_date'] else f"{tr['profit_amt']:+.2f}元"
                         
-                        # 判断是否是做T
                         b_tag = f"T{tr['seq']} (做T)" if tr['is_t'] else f"B{tr['seq']} (买)"
                         s_tag = f"T{tr['seq']} (做T)" if tr['is_t'] else f"S{tr['seq']} (卖)"
                         
@@ -714,7 +719,6 @@ if st.session_state['backtest_data'] is not None:
                     st.info("该股票暂无真实交易记录。")
 
     with col_right:
-        # 顶部控制栏（全屏按钮 + 色带开关）
         c_ctrl1, c_ctrl2 = st.columns([1, 1])
         with c_ctrl1:
             st.toggle("⛶ 开启 / 关闭 K线全屏展示", key="is_fullscreen")
@@ -759,10 +763,9 @@ if st.session_state['backtest_data'] is not None:
                 name=f'最优防守线(MA{best_ma_defend})'
             ), row=1, col=1)
 
-        # ================== 1. 绘制系统色带与买卖点 ==================
+        # 系统色带
         if trade_records and band_mode in ["全部显示", "仅显示系统测试"]:
             for tr in trade_records:
-                # 画色带 (layer='below' 保证在K线下面)
                 color = 'rgba(248, 81, 73, 0.1)' if tr['pct'] > 0 else 'rgba(63, 185, 80, 0.1)'
                 fig.add_shape(type="rect",
                     x0=tr['buy_date'], y0=0, x1=tr['sell_date'], y1=1,
@@ -789,15 +792,15 @@ if st.session_state['backtest_data'] is not None:
                 marker=dict(symbol='triangle-down', size=12, color='#3fb950', line=dict(width=1, color='white')),
                 hovertext=sell_hover, hoverinfo='text', name='系统卖点', showlegend=False), row=1, col=1)
 
-        # ================== 2. 绘制真实色带与买卖点 ==================
+        # 真实色带
         if my_real_trades and band_mode in ["全部显示", "仅显示我的实盘"]:
             for tr in my_real_trades:
-                if tr['sell_date']: # 平仓色带
+                if tr['sell_date']: 
                     color = 'rgba(248, 81, 73, 0.2)' if tr['pct'] > 0 else 'rgba(63, 185, 80, 0.2)'
                     fig.add_shape(type="rect",
                         x0=tr['buy_date'], y0=0, x1=tr['sell_date'], y1=1,
                         xref="x", yref="paper", fillcolor=color, opacity=1, layer="below", line_width=0)
-                else: # 未平仓色带，一直画到最后一天
+                else: 
                     last_date = df.index[-1]
                     fig.add_shape(type="rect",
                         x0=tr['buy_date'], y0=0, x1=last_date, y1=1,
@@ -824,7 +827,6 @@ if st.session_state['backtest_data'] is not None:
                     amt_col = '#f85149' if tr['profit_amt'] > 0 else '#3fb950'
                     my_sell_hover.append(f"<b>我的卖出 {tr['seq']}</b><br>日期: {tr['sell_date']}<br>价格: {tr['sell_price']:.2f}<br>盈亏比例: <span style='color:{pct_col};'>{tr['pct']:+.2f}%</span><br>盈亏金额: <span style='color:{amt_col};'>{tr['profit_amt']:+.2f}元</span>")
         
-            # 买入点 (B 或 T)
             if my_buy_dates:
                 fig.add_trace(go.Scatter(x=my_buy_dates, y=my_buy_y, mode='markers+text',
                     marker=dict(symbol='circle', size=12, color='#f85149' if not tr['is_t'] else '#d29922'),
@@ -832,7 +834,6 @@ if st.session_state['backtest_data'] is not None:
                     textfont=dict(color='#f85149' if not tr['is_t'] else '#d29922', size=14, weight='bold'),
                     hovertext=my_buy_hover, hoverinfo='text', name='我的买入', showlegend=False), row=1, col=1)
                 
-            # 卖出点 (S 或 T)
             if my_sell_dates:
                 fig.add_trace(go.Scatter(x=my_sell_dates, y=my_sell_y, mode='markers+text',
                     marker=dict(symbol='circle', size=12, color='#3fb950' if not tr['is_t'] else '#d29922'),
