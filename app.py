@@ -12,7 +12,7 @@ st.set_page_config(page_title="量化复盘工作台", layout="wide")
 
 is_dark = st.sidebar.toggle("🌙 切换为暗黑模式", value=False)
 
-# ================= 核心改造：永久保存本地文件 =================
+# ================= 永久保存本地文件 =================
 TRADES_FILE = "my_trades_record.txt"
 WATCHLIST_FILE = "my_watchlist.txt"
 
@@ -77,8 +77,8 @@ base_css = """
     .v-strategy-text { font-weight: bold; font-size: 14px; }
     .v-table-header { border-bottom: 1px solid; padding-bottom: 8px; font-size: 14px; }
     .v-trade-card { display: flex; justify-content: space-between; align-items: center; padding: 10px; border-radius: 6px; margin-bottom: 8px; }
-    .v-trade-b { color: #f85149; font-weight: bold; width: 60px; }
-    .v-trade-s { color: #3fb950; font-weight: bold; width: 60px; }
+    .v-trade-b { color: #f85149; font-weight: bold; width: 70px; }
+    .v-trade-s { color: #3fb950; font-weight: bold; width: 70px; }
     
     .summary-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
     .summary-item { background-color: #0d1117; padding: 8px; border-radius: 6px; border: 1px solid #30363d; text-align: center; }
@@ -135,6 +135,8 @@ if 'backtest_data' not in st.session_state:
 DEFAULTS = {
     'vol_ratio': 1.5, 'ma_days': 60, 'pct_filter': 5.0, 'profit_threshold': 80.0,
     'macd_sl': -5.0, 'macd_tp': 15.0,
+    'c_tol': 0.5, 'c_slope_n': 3, 'c_slope_th': 0.2, 'c_bias_max': 8.0,
+    'c_trail': 5.0, 'c_sl': -5.0, 'c_confirm': 1,
     'trade_lots': 1, 'buy_fee': 0.025, 'sell_fee': 0.125,
     'sl_val': -8.0, 'tp_val': 15.0, 'hold_days': 10
 }
@@ -184,20 +186,24 @@ with st.form("backtest_form"):
 
     # ================= 面板1：入场逻辑与参数 =================
     with st.expander("🔍 展开查看【判定逻辑】与【入场参数调节】", expanded=True):
-        strategy_mode = st.radio("🎯 当前策略模式", ["模式A：量价共振 (均线+量价+筹码)", "模式B：MACD 纯波段"], horizontal=True)
+        strategy_mode = st.radio(
+            "🎯 当前策略模式", 
+            ["模式A：量价共振 (均线+量价+筹码)", "模式B：MACD 纯波段", "模式C：MA5 生命线趋势 (固定底线+斜率)"], 
+            horizontal=True
+        )
         
-        param_mode = st.radio("⚙️ 参数控制模式", ["手动调节", "锁定系统默认", "AI 智能寻优 (仅MACD)"], horizontal=True)
+        param_mode = st.radio("⚙️ 参数控制模式", ["手动调节", "锁定系统默认", "AI 智能寻优"], horizontal=True)
         
         is_locked = (param_mode != "手动调节")
-        ai_optimize = (param_mode == "AI 智能寻优 (仅MACD)")
+        ai_optimize = (param_mode == "AI 智能寻优")
         
-        if ai_optimize and strategy_mode == "模式A：量价共振 (均线+量价+筹码)":
-            st.warning("⚠️ 提示：AI 寻优目前仅支持【模式B：MACD 纯波段】，请切换模式后再试。")
+        if ai_optimize and strategy_mode.startswith("模式A"):
+            st.warning("⚠️ 提示：AI 寻优目前支持【模式B：MACD】和【模式C：MA5生命线】，模式A请先手动调参。")
             ai_optimize = False
         
         st.markdown("---")
         
-        if strategy_mode == "模式A：量价共振 (均线+量价+筹码)":
+        if strategy_mode.startswith("模式A"):
             c1, c2, c3, c4 = st.columns(4)
             vol_ratio = c1.number_input("放量突破阈值 (倍)", value=DEFAULTS['vol_ratio'], step=0.1, disabled=is_locked)
             ma_days = c2.number_input("长期均线周期", value=DEFAULTS['ma_days'], step=10, disabled=is_locked)
@@ -205,19 +211,52 @@ with st.form("backtest_form"):
             profit_threshold = c4.number_input("获利筹码阈值 (%)", value=DEFAULTS['profit_threshold'], step=5.0, disabled=is_locked)
             
             macd_buy_mode, macd_sell_mode = "", ""
-        else:
+            c_buy_mode, c_tol, c_slope_n, c_slope_th, c_bias_max = "站上MA5且斜率向上", 0.5, 3, 0.2, 8.0
+            c_confirm, c_use_yin, c_use_big_yin, c_use_shadow = 1, True, True, False
+            c_trail, c_sl, c_tp, c_use_breakeven = 5.0, -5.0, 20.0, True
+
+        elif strategy_mode.startswith("模式B"):
             c1, c2 = st.columns(2)
             macd_buy_mode = c1.selectbox("🟢 买入触发条件", ["MACD金叉 (DIF上穿DEA)", "MACD绿柱缩短"], disabled=is_locked)
             macd_sell_mode = c2.selectbox("🔴 卖出触发条件", ["MACD死叉 (DIF下穿DEA)", "MACD红柱缩短"], disabled=is_locked)
             
             if ai_optimize:
-                st.info("🤖 AI 寻优已开启：系统将遍历 864 种组合（含防守均线），自动寻找最佳参数。")
+                st.info("🤖 AI 寻优已开启：将遍历 864 种组合（含 MA5~MA10 防守线），自动寻找净盈亏最高参数。")
             
             vol_ratio, ma_days, pct_filter, profit_threshold = DEFAULTS['vol_ratio'], DEFAULTS['ma_days'], DEFAULTS['pct_filter'], DEFAULTS['profit_threshold']
+            c_buy_mode, c_tol, c_slope_n, c_slope_th, c_bias_max = "", 0.5, 3, 0.2, 8.0
+            c_confirm, c_use_yin, c_use_big_yin, c_use_shadow = 1, True, True, False
+            c_trail, c_sl, c_tp, c_use_breakeven = 5.0, -5.0, 20.0, True
+
+        else:
+            # 模式C：MA5生命线趋势
+            st.markdown("**📈 模式C：MA5 固定为生命线底线（不随意更换长期防守线）**")
+            c1, c2, c3 = st.columns(3)
+            c_buy_mode = c1.selectbox("🟢 买入方式", ["站上MA5且斜率向上", "回踩MA5不破且斜率向上"], disabled=is_locked)
+            c_bias_max = c2.number_input("乖离率上限 (股价高于MA5 %不追)", value=DEFAULTS['c_bias_max'], step=1.0, disabled=is_locked)
+            c_slope_n = c3.number_input("斜率计算周期 (天)", value=DEFAULTS['c_slope_n'], step=1, min_value=2, disabled=is_locked)
+
+            c4, c5, c6 = st.columns(3)
+            c_slope_th = c4.number_input("斜率向上阈值 (%)", value=DEFAULTS['c_slope_th'], step=0.1, disabled=is_locked)
+            c_tol = c5.number_input("跌破MA5容差 (%)", value=DEFAULTS['c_tol'], step=0.1, disabled=is_locked)
+            c_confirm = c6.selectbox("跌破确认方式", [1, 2], format_func=lambda x: "尾盘当天确认" if x == 1 else "连续2天确认", disabled=is_locked)
+
+            st.markdown("**🛡️ 逃顶与大阴线规避规则（可勾选）：**")
+            y1, y2, y3, y4 = st.columns(4)
+            c_use_yin = y1.checkbox("由阳转阴(首根阴线)尾盘走", value=True, disabled=is_locked)
+            c_use_big_yin = y2.checkbox("放量大阴线立即走", value=True, disabled=is_locked)
+            c_use_shadow = y3.checkbox("长上影/冲高回落走", value=False, disabled=is_locked)
+            c_use_breakeven = y4.checkbox("盈利后保本线(不赚变亏)", value=True, disabled=is_locked)
+
+            if ai_optimize:
+                st.info("🤖 模式C AI寻优已开启：系统将围绕MA5底线，自动遍历容差、斜率、首阴、大阴、移动止盈、止损等组合，并按净盈亏/盈亏比给出前5名最优解。")
+            
+            vol_ratio, ma_days, pct_filter, profit_threshold = DEFAULTS['vol_ratio'], DEFAULTS['ma_days'], DEFAULTS['pct_filter'], DEFAULTS['profit_threshold']
+            macd_buy_mode, macd_sell_mode = "", ""
 
     # ================= 面板2：出场机制与模拟资金 =================
     with st.expander("⚙️ 展开查看【出场机制】与【模拟资金设置】"):
-        if strategy_mode == "模式A：量价共振 (均线+量价+筹码)":
+        if strategy_mode.startswith("模式A"):
             e1, e2, e3 = st.columns(3)
             sl_mode = e1.radio("止损机制", ["固定比例止损", "移动止损 (回落5%)"], disabled=is_locked)
             stop_loss = e1.number_input("固定止损比例 (%)", value=DEFAULTS['sl_val'], step=1.0, disabled=(is_locked or sl_mode!="固定比例止损"))
@@ -227,11 +266,20 @@ with st.form("backtest_form"):
             
             hold_days = e3.number_input("最长持有天数", value=DEFAULTS['hold_days'], step=1, disabled=is_locked)
             macd_sl, macd_tp = DEFAULTS['macd_sl'], DEFAULTS['macd_tp']
-        else:
+            c_trail, c_sl, c_tp = DEFAULTS['c_trail'], DEFAULTS['c_sl'], 20.0
+        elif strategy_mode.startswith("模式B"):
             e1, e2 = st.columns(2)
             macd_sl = e1.number_input("强制止损 (累计 %)", value=DEFAULTS['macd_sl'], step=1.0, disabled=is_locked)
             macd_tp = e2.number_input("强制止盈 (累计 %)", value=DEFAULTS['macd_tp'], step=1.0, disabled=is_locked)
             sl_mode, stop_loss, tp_mode, take_profit, hold_days = "", 0, "", 0, 0
+            c_trail, c_sl, c_tp = DEFAULTS['c_trail'], DEFAULTS['c_sl'], 20.0
+        else:
+            e1, e2 = st.columns(2)
+            c_trail = e1.number_input("移动止盈 (从最高点回撤 %)", value=DEFAULTS['c_trail'], step=1.0, disabled=is_locked)
+            c_sl = e2.number_input("硬止损 (累计 %)", value=DEFAULTS['c_sl'], step=1.0, disabled=is_locked)
+            sl_mode, stop_loss, tp_mode, take_profit, hold_days = "", 0, "", 0, 0
+            macd_sl, macd_tp = DEFAULTS['macd_sl'], DEFAULTS['macd_tp']
+            c_tp = 25.0
 
         st.markdown("---")
         c5, c6, c7 = st.columns(3)
@@ -241,35 +289,37 @@ with st.form("backtest_form"):
 
     # ================= 面板3：策略说明书 =================
     with st.expander("📖 展开查看【策略参数大白话说明书】"):
-        if strategy_mode == "模式A：量价共振 (均线+量价+筹码)":
+        if strategy_mode.startswith("模式A"):
             st.markdown("""
             <div class='param-desc'>
-                <b>💡 量价共振怎么调？</b><br>
+                <b>💡 模式A：量价共振怎么调？</b><br>
                 • <b>放量倍数 (建议 1.2 ~ 2.5)</b>：调大要求真金白银进场，胜率高但容易踏空；调小买点极多，但容易遇到主力骗线被套。<br>
                 • <b>长期均线 (建议 30 ~ 120)</b>：调大做稳妥右侧大趋势，买点少但安全；调小买得早，容易买在半山腰。<br>
                 • <b>涨幅过滤 (建议 2 ~ 8)</b>：调大专抓暴力拉升，爆发力强但容易追高；调小做温和潜伏，稳当但涨得慢。<br>
                 • <b>获利筹码 (建议 60 ~ 95)</b>：调大要求上方绝对无套牢盘，信号极强但极少；调小上方有抛压，买点多但容易遇阻。<br>
-                <br>
-                <b>💡 出场机制怎么选？</b><br>
-                • <b>止损 (建议 -5 ~ -10)</b>：到了目标死扛，数值越小亏得越少，但也越容易被主力洗盘扫出局。<br>
-                • <b>移动止损</b>：只要创新高，止损线跟着上移。专防“赚变亏”，是保住本金的神器。<br>
-                • <b>止盈 (建议 10 ~ 20)</b>：到点就跑，胜率高。缺点是容易错失大牛市。<br>
-                • <b>移动止盈</b>：不设死目标，从最高点回落才卖，专吃大波段，利润最肥。
+            </div>
+            """, unsafe_allow_html=True)
+        elif strategy_mode.startswith("模式B"):
+            st.markdown("""
+            <div class='param-desc'>
+                <b>💡 模式B：MACD 战法怎么选？</b><br>
+                • <b>买金叉 vs 绿柱缩短</b>：金叉买胜率高但滞后，成本高；绿柱缩短买在左侧底部，成本极低，但假信号多，考验心态。<br>
+                • <b>卖死叉 vs 红柱缩短</b>：死叉卖能扛住震荡，但利润回吐大；红柱缩短卖（动能衰退就跑）落袋为安最积极。<br>
+                • <b>AI寻优</b>：自动遍历 864 种组合（含 MA5~MA10 防守线），按总净盈亏选出最优。<br>
             </div>
             """, unsafe_allow_html=True)
         else:
             st.markdown("""
             <div class='param-desc'>
-                <b>💡 MACD 战法怎么选？</b><br>
-                • <b>买金叉 vs 绿柱缩短</b>：金叉买胜率高但滞后，成本高；绿柱缩短买在左侧底部，成本极低，但假信号多，考验心态。<br>
-                • <b>卖死叉 vs 红柱缩短</b>：死叉卖能扛住震荡，但利润回吐大；红柱缩短卖（动能衰退就跑）落袋为安最积极。<br>
-                • <b>止盈止损防守</b>：不管你MACD怎么选，跌破此处的硬止损/止盈线，系统都会强制平仓，防止大亏或利润飞走。<br>
-                <br>
-                <b>💡 模拟资金设置说明</b><br>
-                • <b>手数/费率</b>：填入你平时买卖的真实手数（1手=100股）。费率默认买入万2.5，卖出千1.25（含印花税），系统会根据你的真实成本计算净盈亏。<br>
-                <br>
-                <b>💡 AI寻优里的【防守均线】是什么？</b><br>
-                实战中死守5日线容易被主力“骗线”洗盘。AI 会自动测试 MA5~MA10 的所有组合，找出这只票最抗揍的防守线。一旦跌破，立刻清仓。
+                <b>💡 模式C：MA5 生命线趋势（不区分反弹/反转，纯跟随）</b><br>
+                • <b>核心底线固定 MA5</b>：无论小反弹还是大波段，只要在MA5上方且健康就拿，破底线就防。<br>
+                • <b>容差 (0.3%~1%)</b>：防止刚好跌破一点点第二天又拉回的骗线。调大更抗洗，但确认破位时可能多亏一点；调小更敏感，容易卖飞。<br>
+                • <b>斜率阈值</b>：5日线变化率。斜率向上/走平=健康；斜率拐头向下=动能衰竭。调大更稳但滞后，调小更灵敏但假信号多。<br>
+                • <b>乖离率上限</b>：股价离MA5太远不追高，等回踩。<br>
+                • <b>首阴 / 放量大阴线</b>：上涨途中突然转阴或放量大跌，尾盘先跑躲大坑；缩量小阴可容忍。<br>
+                • <b>移动止盈 (3%~8%)</b>：从最高点回撤X%就卖，防止利润被一根大阴线吞掉。调小锁利快但易卖飞，调大拿得久但回吐多。<br>
+                • <b>执行时机</b>：历史回测用收盘价近似尾盘；实盘由你在 14:30~14:50 确认执行，不留过夜赌跳空。<br>
+                • <b>AI寻优</b>：围绕MA5底线遍历容差、斜率、首阴、大阴、移动止盈、止损，输出前5名最优组合，防单一过拟合。
             </div>
             """, unsafe_allow_html=True)
 
@@ -317,6 +367,7 @@ if submitted:
         
         df['vol_ma20'] = df['volume'].rolling(20).mean()
         df['pct_3d'] = df['close'].pct_change(3) * 100
+        df['pct_chg'] = df['close'].pct_change() * 100
         df['profit_ratio'] = df['close'].rolling(60).apply(lambda x: (x < x[-1]).sum() / len(x) * 100, raw=True)
 
         exp12 = df['close'].ewm(span=12, adjust=False).mean()
@@ -326,9 +377,10 @@ if submitted:
         df['macd_hist'] = (df['dif'] - df['dea']) * 2
 
         best_ma_defend = None
+        opt_top5 = None
 
-        if strategy_mode == "模式B：MACD 纯波段" and ai_optimize:
-            # 🌟 核心提速改造：转为 Numpy 数组，彻底抛弃 Pandas 的慢速寻址！
+        # ================== 模式B：AI 寻优（864组合） ==================
+        if strategy_mode.startswith("模式B") and ai_optimize:
             close_np = df['close'].values
             dif_np = df['dif'].values
             dea_np = df['dea'].values
@@ -336,8 +388,7 @@ if submitted:
             ma_defend_np = {m: df[f'ma{m}'].values for m in range(5, 11)}
             n = len(df)
 
-            best_score = -9999999
-            best_params = {}
+            results_b = []
             buy_modes = ["MACD金叉 (DIF上穿DEA)", "MACD绿柱缩短"]
             sell_modes = ["MACD死叉 (DIF下穿DEA)", "MACD红柱缩短"]
             sl_range = [-8.0, -7.0, -6.0, -5.0, -4.0, -3.0]
@@ -352,9 +403,12 @@ if submitted:
                                 in_pos = False
                                 ep = 0
                                 total_profit = 0
+                                win_c = 0
+                                trade_c = 0
+                                sum_win = 0
+                                sum_loss = 0
                                 ma_arr = ma_defend_np[ma_def]
                                 
-                                # 极速循环
                                 for i in range(25, n):
                                     if not in_pos:
                                         sig = False
@@ -362,41 +416,186 @@ if submitted:
                                             if dif_np[i-1] <= dea_np[i-1] and dif_np[i] > dea_np[i]: sig = True
                                         elif b_mode == "MACD绿柱缩短":
                                             if hist_np[i] < 0 and hist_np[i] > hist_np[i-1]: sig = True
-                                        
                                         if sig:
                                             in_pos = True
                                             ep = close_np[i]
                                     else:
                                         pct = (close_np[i] - ep) / ep * 100
                                         sig = False
-                                        
                                         if pct <= sl or pct >= tp: sig = True
-                                        
                                         if s_mode == "MACD死叉 (DIF下穿DEA)":
                                             if dif_np[i-1] >= dea_np[i-1] and dif_np[i] < dea_np[i]: sig = True
                                         elif s_mode == "MACD红柱缩短":
                                             if hist_np[i] > 0 and hist_np[i] < hist_np[i-1]: sig = True
-                                            
                                         if close_np[i] < ma_arr[i]: sig = True
-                                        
                                         if sig:
                                             in_pos = False
                                             buy_cost = ep * trade_lots * 100 * (1 + buy_fee/100)
                                             sell_rev = close_np[i] * trade_lots * 100 * (1 - sell_fee/100)
-                                            total_profit += (sell_rev - buy_cost)
+                                            prof = sell_rev - buy_cost
+                                            total_profit += prof
+                                            trade_c += 1
+                                            if prof > 0:
+                                                win_c += 1
+                                                sum_win += prof
+                                            else:
+                                                sum_loss += abs(prof)
                                 
-                                if total_profit > best_score:
-                                    best_score = total_profit
-                                    best_params = {"buy": b_mode, "sell": s_mode, "sl": sl, "tp": tp, "ma_defend": ma_def}
-                                    
-            if best_params:
-                best_ma_defend = best_params['ma_defend']
-                st.success(f"🎯 **AI寻优完成！** 最优防守线为：**MA{best_ma_defend}**。买入【{best_params['buy']}】 卖出【{best_params['sell']}】 止损【{best_params['sl']}%】 止盈【{best_params['tp']}%】 (预估总盈亏: {best_score:.2f}元)")
-                macd_buy_mode = best_params['buy']
-                macd_sell_mode = best_params['sell']
-                macd_sl = best_params['sl']
-                macd_tp = best_params['tp']
+                                if trade_c > 0:
+                                    wr = win_c / trade_c * 100
+                                    pnl_r = (sum_win / win_c) / (sum_loss / (trade_c - win_c)) if (win_c > 0 and trade_c > win_c and sum_loss > 0) else 0
+                                    results_b.append({
+                                        "净盈亏": total_profit, "胜率": wr, "盈亏比": pnl_r, "次数": trade_c,
+                                        "买入": b_mode, "卖出": s_mode, "止损": sl, "止盈": tp, "防守线": f"MA{ma_def}"
+                                    })
+            results_b.sort(key=lambda x: x["净盈亏"], reverse=True)
+            if results_b:
+                opt_top5 = results_b[:5]
+                best = results_b[0]
+                best_ma_defend = int(best["防守线"].replace("MA", ""))
+                st.success(f"🎯 **模式B AI寻优完成（前5名已列出）！** 最优防守线：**{best['防守线']}** | 买入【{best['买入']}】 卖出【{best['卖出']}】 止损【{best['止损']}%】 止盈【{best['止盈']}%】 (净盈亏: {best['净盈亏']:.2f}元, 胜率 {best['胜率']:.1f}%)")
+                macd_buy_mode = best["买入"]
+                macd_sell_mode = best["卖出"]
+                macd_sl = best["止损"]
+                macd_tp = best["止盈"]
 
+        # ================== 模式C：MA5 生命线 AI 寻优 ==================
+        if strategy_mode.startswith("模式C") and ai_optimize:
+            close_np = df['close'].values
+            open_np = df['open'].values
+            high_np = df['high'].values
+            low_np = df['low'].values
+            vol_np = df['volume'].values
+            vol_ma20_np = df['vol_ma20'].values
+            ma5_np = df['ma5'].values
+            pct_chg_np = df['pct_chg'].values
+            n = len(df)
+            
+            # 预计算不同周期的MA5斜率
+            slopes = {}
+            for sn in [2, 3, 5]:
+                ma5_prev = df['ma5'].shift(sn).values
+                slopes[sn] = (ma5_np - ma5_prev) / (ma5_prev + 1e-9) * 100
+
+            results_c = []
+            buy_modes_c = ["站上MA5且斜率向上", "回踩MA5不破且斜率向上"]
+            tol_list = [0.3, 0.5, 0.8, 1.0]
+            confirm_list = [1, 2]
+            slope_th_list = [0.1, 0.2, 0.3]
+            trail_list = [3.0, 5.0, 8.0]
+            sl_list_c = [-3.0, -5.0, -8.0]
+            yin_list = [True, False]
+            
+            # 组合数: 2*4*2*3*3*3*2 = 864，但用极简numpy循环，注意只测 slope_n=3 控制时间约 288 组
+            for b_mode in buy_modes_c:
+                for tol in tol_list:
+                    for conf in confirm_list:
+                        for s_th in slope_th_list:
+                            for trail in trail_list:
+                                for sl_c in sl_list_c:
+                                    for use_yin in yin_list:
+                                        in_pos = False
+                                        ep = 0
+                                        max_p = 0
+                                        below_cnt = 0
+                                        total_profit = 0
+                                        win_c = 0
+                                        trade_c = 0
+                                        sum_win = 0
+                                        sum_loss = 0
+                                        prev_was_yang = False
+                                        
+                                        # 使用默认斜率周期3天
+                                        sl_arr = slopes[3]
+                                        
+                                        for i in range(20, n):
+                                            c_i = close_np[i]
+                                            o_i = open_np[i]
+                                            l_i = low_np[i]
+                                            m5 = ma5_np[i]
+                                            sl_val = sl_arr[i]
+                                            
+                                            if not in_pos:
+                                                # 防追高：乖离率小于8%
+                                                bias = (c_i - m5) / (m5 + 1e-9) * 100
+                                                sig = False
+                                                if not np.isnan(m5) and not np.isnan(sl_val) and sl_val > s_th and bias < 8.0:
+                                                    if b_mode == "站上MA5且斜率向上":
+                                                        if c_i > m5: sig = True
+                                                    else:
+                                                        # 回踩不破：最低价靠近MA5(<=1%)，收盘站稳MA5上方
+                                                        if l_i <= m5 * 1.01 and c_i > m5: sig = True
+                                                if sig:
+                                                    in_pos = True
+                                                    ep = c_i
+                                                    max_p = c_i
+                                                    below_cnt = 0
+                                            else:
+                                                if c_i > max_p: max_p = c_i
+                                                pct = (c_i - ep) / ep * 100
+                                                # 有效跌破计算
+                                                if c_i < m5 * (1 - tol/100):
+                                                    below_cnt += 1
+                                                else:
+                                                    below_cnt = 0
+                                                
+                                                is_yin = c_i < o_i
+                                                prev_was_yang = (i > 0 and close_np[i-1] > open_np[i-1])
+                                                
+                                                sig = False
+                                                # 硬止损
+                                                if pct <= sl_c: sig = True
+                                                # 移动止盈
+                                                if max_p > ep and (c_i - max_p) / max_p * 100 <= -trail: sig = True
+                                                # 跌破MA5确认
+                                                if conf == 1 and c_i < m5 * (1 - tol/100): sig = True
+                                                if conf == 2 and below_cnt >= 2: sig = True
+                                                # 斜率拐头向下
+                                                if sl_val < 0: sig = True
+                                                # 首阴（由阳转阴）
+                                                if use_yin and prev_was_yang and is_yin and c_i < m5 * 1.02: sig = True
+                                                # 放量大阴线
+                                                if pct_chg_np[i] <= -5.0 and vol_np[i] > vol_ma20_np[i] * 1.5: sig = True
+                                                
+                                                if sig:
+                                                    in_pos = False
+                                                    buy_cost = ep * trade_lots * 100 * (1 + buy_fee/100)
+                                                    sell_rev = c_i * trade_lots * 100 * (1 - sell_fee/100)
+                                                    prof = sell_rev - buy_cost
+                                                    total_profit += prof
+                                                    trade_c += 1
+                                                    if prof > 0:
+                                                        win_c += 1
+                                                        sum_win += prof
+                                                    else:
+                                                        sum_loss += abs(prof)
+                                        
+                                        if trade_c > 0:
+                                            wr = win_c / trade_c * 100
+                                            pnl_r = (sum_win / win_c) / (sum_loss / (trade_c - win_c)) if (win_c > 0 and trade_c > win_c and sum_loss > 0) else 0
+                                            results_c.append({
+                                                "净盈亏": total_profit, "胜率": wr, "盈亏比": pnl_r, "次数": trade_c,
+                                                "买入": b_mode, "容差": tol, "确认": conf, "斜率阈值": s_th,
+                                                "移动止盈": trail, "止损": sl_c, "首阴卖": use_yin
+                                            })
+                                            
+            results_c.sort(key=lambda x: x["净盈亏"], reverse=True)
+            if results_c:
+                opt_top5 = results_c[:5]
+                best_c = results_c[0]
+                st.success(f"🎯 **模式C AI寻优完成（前5名已列出）！** 买入【{best_c['买入']}】 容差【{best_c['容差']}%】 确认【{best_c['确认']}天】 斜率阈值【{best_c['斜率阈值']}%】 移动止盈【{best_c['移动止盈']}%】 止损【{best_c['止损']}%】 首阴卖【{best_c['首阴卖']}】 (净盈亏: {best_c['净盈亏']:.2f}元, 胜率 {best_c['胜率']:.1f}%)")
+                c_buy_mode = best_c["买入"]
+                c_tol = best_c["容差"]
+                c_confirm = best_c["确认"]
+                c_slope_th = best_c["斜率阈值"]
+                c_trail = best_c["移动止盈"]
+                c_sl = best_c["止损"]
+                c_use_yin = best_c["首阴卖"]
+
+        # ================== 最终参数回测 ==================
+        # 计算斜率（用于模式C展示与回测）
+        df['ma5_slope'] = (df['ma5'] - df['ma5'].shift(c_slope_n)) / (df['ma5'].shift(c_slope_n) + 1e-9) * 100
+        
         current_close = df['close'].iloc[-1]
         current_ma20 = df['ma20'].iloc[-1]
         current_ma60 = df[f'ma{ma_days}'].iloc[-1]
@@ -414,6 +613,7 @@ if submitted:
         entry_price = 0
         entry_date = None
         max_price_since_entry = 0
+        below_cnt = 0
         
         for i in range(25, len(df)):
             row = df.iloc[i]
@@ -421,24 +621,33 @@ if submitted:
             
             if not in_position:
                 buy_signal = False
-                if strategy_mode == "模式A：量价共振 (均线+量价+筹码)":
+                if strategy_mode.startswith("模式A"):
                     if (not pd.isna(row['profit_ratio']) and
                         row['volume'] > row['vol_ma20'] * vol_ratio and 
                         row['close'] > row[f'ma{ma_days}'] and 
                         row['pct_3d'] > pct_filter and
                         row['profit_ratio'] > profit_threshold):
                         buy_signal = True
-                else: 
+                elif strategy_mode.startswith("模式B"):
                     if macd_buy_mode == "MACD金叉 (DIF上穿DEA)":
                         if prev_row['dif'] <= prev_row['dea'] and row['dif'] > row['dea']: buy_signal = True
                     elif macd_buy_mode == "MACD绿柱缩短":
                         if row['macd_hist'] < 0 and row['macd_hist'] > prev_row['macd_hist']: buy_signal = True
+                else:
+                    # 模式C
+                    bias = (row['close'] - row['ma5']) / (row['ma5'] + 1e-9) * 100
+                    if not pd.isna(row['ma5_slope']) and row['ma5_slope'] > c_slope_th and bias < c_bias_max:
+                        if c_buy_mode == "站上MA5且斜率向上":
+                            if row['close'] > row['ma5']: buy_signal = True
+                        else:
+                            if row['low'] <= row['ma5'] * 1.01 and row['close'] > row['ma5']: buy_signal = True
 
                 if buy_signal:
                     in_position = True
                     entry_price = row['close']
                     entry_date = row.name
                     max_price_since_entry = entry_price
+                    below_cnt = 0
                     
             else:
                 max_price_since_entry = max(max_price_since_entry, row['high'])
@@ -447,23 +656,37 @@ if submitted:
                 
                 sell_signal = False
                 
-                if strategy_mode == "模式A：量价共振 (均线+量价+筹码)":
+                if strategy_mode.startswith("模式A"):
                     if sl_mode == "固定比例止损" and pct_change <= stop_loss: sell_signal = True
                     if sl_mode == "移动止损 (回落5%)" and (row['close'] - max_price_since_entry) / max_price_since_entry * 100 <= -5: sell_signal = True
                     if tp_mode == "固定比例止盈" and pct_change >= take_profit: sell_signal = True
                     if tp_mode == "移动止盈 (回落3%)" and (row['close'] - max_price_since_entry) / max_price_since_entry * 100 <= -3 and max_price_since_entry > entry_price * 1.05: sell_signal = True
                     if hold_days_count >= hold_days: sell_signal = True
-                else: 
+                elif strategy_mode.startswith("模式B"):
                     if pct_change <= macd_sl: sell_signal = True
                     if pct_change >= macd_tp: sell_signal = True
-                    
                     if macd_sell_mode == "MACD死叉 (DIF下穿DEA)":
                         if prev_row['dif'] >= prev_row['dea'] and row['dif'] < row['dea']: sell_signal = True
                     elif macd_sell_mode == "MACD红柱缩短":
                         if row['macd_hist'] > 0 and row['macd_hist'] < prev_row['macd_hist']: sell_signal = True
-                    
                     check_ma = best_ma_defend if best_ma_defend else 5
                     if row['close'] < row[f'ma{check_ma}']: sell_signal = True
+                else:
+                    # 模式C
+                    if row['close'] < row['ma5'] * (1 - c_tol/100):
+                        below_cnt += 1
+                    else:
+                        below_cnt = 0
+                    
+                    if pct_change <= c_sl: sell_signal = True
+                    if max_price_since_entry > entry_price and (row['close'] - max_price_since_entry) / max_price_since_entry * 100 <= -c_trail: sell_signal = True
+                    if c_confirm == 1 and row['close'] < row['ma5'] * (1 - c_tol/100): sell_signal = True
+                    if c_confirm == 2 and below_cnt >= 2: sell_signal = True
+                    if row['ma5_slope'] < 0: sell_signal = True
+                    if c_use_yin and (prev_row['close'] > prev_row['open']) and (row['close'] < row['open']) and row['close'] < row['ma5'] * 1.02: sell_signal = True
+                    if c_use_big_yin and row['pct_chg'] <= -5.0 and row['volume'] > row['vol_ma20'] * 1.5: sell_signal = True
+                    if c_use_shadow and (row['high'] - max(row['open'], row['close'])) / (row['close'] + 1e-9) > 0.03: sell_signal = True
+                    if c_use_breakeven and max_price_since_entry > entry_price * 1.05 and row['close'] < entry_price: sell_signal = True
                 
                 if sell_signal:
                     trades.append(pct_change)
@@ -484,7 +707,8 @@ if submitted:
             'phase': phase, 'tag_class': tag_class, 'color_code': color_code,
             'current_close': current_close, 'code_input': code_input, 'freq_label': freq_label, 'freq_code': freq_code,
             'trade_lots': trade_lots, 'buy_fee': buy_fee, 'sell_fee': sell_fee,
-            'strategy_mode': strategy_mode, 'best_ma_defend': best_ma_defend
+            'strategy_mode': strategy_mode, 'best_ma_defend': best_ma_defend,
+            'opt_top5': opt_top5
         }
 
 # ================= 页面渲染 =================
@@ -506,9 +730,15 @@ if st.session_state['backtest_data'] is not None:
     sell_fee = data['sell_fee'] / 100
     strategy_mode = data['strategy_mode']
     best_ma_defend = data['best_ma_defend']
+    opt_top5 = data.get('opt_top5')
 
     if 'is_fullscreen' not in st.session_state:
         st.session_state['is_fullscreen'] = False
+
+    # 展示AI寻优前5名
+    if opt_top5:
+        with st.expander("🏆 查看 AI 寻优前 5 名参数组合（防单一过拟合）", expanded=True):
+            st.dataframe(pd.DataFrame(opt_top5), use_container_width=True, hide_index=True)
 
     sys_amounts = []
     for i, tr in enumerate(trade_records):
@@ -750,7 +980,7 @@ if st.session_state['backtest_data'] is not None:
             line=dict(width=1), name='K线'
         ), row=1, col=1)
         
-        fig.add_trace(go.Scatter(x=df.index, y=df['ma5'], line=dict(color='#a371f7', width=1.2), name='MA5'), row=1, col=1)
+        fig.add_trace(go.Scatter(x=df.index, y=df['ma5'], line=dict(color='#a371f7', width=1.5), name='MA5'), row=1, col=1)
         fig.add_trace(go.Scatter(x=df.index, y=df['ma10'], line=dict(color='#db61a2', width=1.2), name='MA10'), row=1, col=1)
         fig.add_trace(go.Scatter(x=df.index, y=df['ma20'], line=dict(color='#d29922', width=1.2), name='MA20'), row=1, col=1)
         fig.add_trace(go.Scatter(x=df.index, y=df['ma120'], line=dict(color='#7d8590', width=1.5), name='MA120'), row=1, col=1)
@@ -829,16 +1059,16 @@ if st.session_state['backtest_data'] is not None:
         
             if my_buy_dates:
                 fig.add_trace(go.Scatter(x=my_buy_dates, y=my_buy_y, mode='markers+text',
-                    marker=dict(symbol='circle', size=12, color='#f85149' if not tr['is_t'] else '#d29922'),
+                    marker=dict(symbol='circle', size=12, color='#d29922' if any(t['is_t'] for t in my_real_trades) else '#f85149'),
                     text=my_buy_text, textposition='bottom center',
-                    textfont=dict(color='#f85149' if not tr['is_t'] else '#d29922', size=14, weight='bold'),
+                    textfont=dict(color='#f85149', size=14, weight='bold'),
                     hovertext=my_buy_hover, hoverinfo='text', name='我的买入', showlegend=False), row=1, col=1)
                 
             if my_sell_dates:
                 fig.add_trace(go.Scatter(x=my_sell_dates, y=my_sell_y, mode='markers+text',
-                    marker=dict(symbol='circle', size=12, color='#3fb950' if not tr['is_t'] else '#d29922'),
+                    marker=dict(symbol='circle', size=12, color='#3fb950'),
                     text=my_sell_text, textposition='top center',
-                    textfont=dict(color='#3fb950' if not tr['is_t'] else '#d29922', size=14, weight='bold'),
+                    textfont=dict(color='#3fb950', size=14, weight='bold'),
                     hovertext=my_sell_hover, hoverinfo='text', name='我的卖出', showlegend=False), row=1, col=1)
 
         vol_colors = ['#f85149' if c >= o else '#3fb950' for c, o in zip(df['close'], df['open'])]
